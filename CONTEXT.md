@@ -642,7 +642,7 @@ There is no way to change a member's role, transfer ownership, or leave a budget
   - `getHistory(id, periods)`: newest first, back to the anchor or `periods` rows. 400 for goals or `periods` outside 1 to 60.
   - `getPeriodContaining(frequency, anchor, date)`: public pure date math (tested).
   - `getCategoriesForBudget`: `requireMember`.
-- **Controller** at `/api/categories`: `POST`, `GET /budget/{budgetId}`, `GET /{id}/remaining`, `GET /{id}/history?periods=` (default 6), `DELETE /{id}`.
+- **Controller** at `/api/categories`: `POST`, `PUT /{id}` with `UpdateCategoryRequest(name, categoryType, frequency?, amountCents, anchorDate?)` (everything but the budget; same schedule rules as create, checked by the shared `validateSchedule`), `GET /budget/{budgetId}`, `GET /{id}/remaining`, `GET /{id}/history?periods=` (default 6), `DELETE /{id}`.
 
 ### 7.5 `transaction`
 
@@ -652,7 +652,7 @@ There is no way to change a member's role, transfer ownership, or leave a budget
   - `createTransaction(categoryId, merchantName, description, amountCents, transactionDate)`: `requireCategoryEditor` (which returns the category), then `MerchantService.findOrCreate(category.budgetId, merchantName)`, then saves with `userId = currentUserId()` and the store's ID (or null). Returns the `TransactionResponse`. Not `@Transactional`, so the store lookup can retry after a duplicate insert.
   - `deleteTransaction`: 404 if missing, then `requireCategoryEditorOrNotFound` (404 for outsiders, 403 for viewers).
   - `getTransactionForCategory(categoryId, from?, to?)`: `requireCategoryMember`; branches on which bounds are given (no `LocalDate.MIN`/`MAX`, which Postgres cannot store); `from` after `to` → 400. Loads the budget's store names once and returns `TransactionResponse`s with `merchantName` filled in.
-- **Controller** at `/api/transactions`: `POST` with `CreateTransactionRequest(categoryId, merchantName? @Size(max = 100), description?, amountCents, transactionDate)`, `GET /category/{categoryId}?from=&to=`, `DELETE /{id}`.
+- **Controller** at `/api/transactions`: `POST` with `CreateTransactionRequest(categoryId, merchantName? @Size(max = 100), description?, amountCents, transactionDate)`, `PUT /{id}` with `UpdateTransactionRequest` (same fields; a different `categoryId` moves it, same budget only, else 400; a blank store clears it; `userId` keeps the person who logged it), `GET /category/{categoryId}?from=&to=`, `DELETE /{id}`.
 - **Response** `TransactionResponse(id, categoryId, userId, merchantId, merchantName, description, amountCents, transactionDate, createdAt)`. `fromEntity(transaction, merchantName)` takes the name from the service.
 
 No check that `transactionDate` is not in the future.
@@ -1022,23 +1022,23 @@ Money in the client is a `double` of dollars; the API layer converts to and from
 
 **`screens/settings_screen.dart`**: opened from the gear icon on Overview (admins only). One section for now, **Add an account** (first name, last name, email, starting password), with success and error messages. Built as a list of sections so more settings can be added below.
 
-**`screens/overview_screen.dart`**: "This month": Income so far (with expected under it), Spent (recurring categories, calendar month, via `spentDuring`), Left, Over the limit (current periods), Spending (this month's expenses), Income rows. Includes every budget the user belongs to, view only ones too. The header row has the gear icon (admins only) and **Sign out**. Uses `GlassCard`.
+**`screens/overview_screen.dart`**: "This month": a summary card (Left this month as the hero number, a ring for spent vs income received, and Income / Spent / Over limit underneath), Over the limit (only when something is), Recent spending (10 newest, tap to edit), Income rows. Includes every budget the user belongs to, view only ones too. The initials button in the header opens a menu with the account, Settings (admins only), and **Sign out**.
 
 **`screens/budgets_screen.dart`**:
 
-- `BudgetsScreen`: one `GlassCard` per budget with member chips and `spent / limit`.
-- `BudgetDetailScreen`: totals, "$X this month", income so far and expected, categories, people, income. The delete button and every × show for **all roles**; a viewer pressing one gets a 403 in the banner. Category × has no confirmation.
-- `CategoryScreen`: this period's spending and expenses, plus **Past periods** (requests 4 from `/history`, drops the current one).
+- `BudgetsScreen`: one `GlassCard` per budget with an icon, category and people counts, an `AvatarStack`, and spent of limit with a `FillBar`.
+- `BudgetDetailScreen`: summary card (spent against limits with a ring, then this month, income so far, expected), then Categories, People, and Income, each in one `GroupCard`. Delete budget, add buttons, and removing a person are hidden for viewers; deletes ask first.
+- `CategoryScreen`: summary card, this period's entries (tap one to edit, move, or delete it), plus **Past periods** (requests 4 from `/history`, drops the current one). Edit and Delete category are in the app bar.
 
-**`screens/category_history_screen.dart`**: `CategoryHistoryScreen` (12 periods at a time, up to 60), `PeriodRow`, and read only `PeriodDetailScreen`.
+**`screens/category_history_screen.dart`**: `CategoryHistoryScreen` (12 periods at a time, up to 60; reloads when the ledger changes), `PeriodRow` (a `ListRow`, so lists wrap it in a `GroupCard`), and `PeriodDetailScreen` (tap an entry to edit or delete it).
 
 **`screens/income_screen.dart`**: `IncomeScreen` (glass cards), `IncomeRow` ("Budget · Every 2 weeks · next Nov 7" and "$0.00 so far · $4,000.00 this month"; tap a paycheck to edit, a side hustle to open it; Log button for side hustles only), `SideHustleScreen`.
 
-**`dialogs.dart`**: `showCreateBudgetDialog`, `showAddMemberDialog`, `showCategoryDialog` (frequency specific start options turned into one anchor date; date pickers allow today or earlier), `showExpenseDialog` (dates 2000 to 2100), `showIncomeDialog` (payday picker up to a year ahead; second payday for twice a month; blocks the same day twice), `showLogIncomeDialog`.
+**`dialogs.dart`**: `showCreateBudgetDialog`, `showAddMemberDialog`, `showCategoryDialog` (frequency specific start options turned into one anchor date; date pickers allow today or earlier; pass `existing:` to edit, which keeps the saved anchor until the type, frequency, or start is changed), `showExpenseDialog` (dates 2000 to 2100), `showEditExpenseDialog` (adds a category picker for moving it and a Delete button) and `editExpense` (the whole edit flow, used by every expense list), `showConfirmDialog`, `showIncomeDialog` (payday picker up to a year ahead; second payday for twice a month; blocks the same day twice), `showLogIncomeDialog`.
 
 **`format.dart`**: `money`, `dateShort`, `monthYear`, `sameMonth`, `parseMoney`, `periodRange`.
 
-**`theme.dart`**: dark "space" theme, `AppColors`, `spendColor`, `ledgerNumber`, and widgets `SpaceBackground`, `SectionHeader`, `Hairline`, `RoleBadge`, `RowAction`, `FillBar`, `EmptyNote`, `GlassCard` (tinted translucent card, no blur on purpose).
+**`theme.dart`**: dark "space" theme with the bundled Inter font (`assets/fonts`, Latin subset, OFL), `AppColors` (moss / gold / rust are status only; sky, violet, pink, teal are for avatars and icons), `Space` (the spacing scale), `spendColor`, `ledgerNumber` (tabular figures). Widgets: `SpaceBackground` (also centers content at `maxContentWidth` 680), `PageHeader`, `CircleAction`, `SectionHeader`, `GlassCard` (neutral unless given a status `tint`; no blur on purpose), `GroupCard` (one card, rows with dividers), `ListRow`, `AmountText`, `IconBadge`, `LetterBadge`, `AvatarStack`, `FillBar`, `ProgressRing`, `RoleBadge`, `RowAction`, `EmptyNote`, `EmptyState`, `HelperText`, `DateField`, `Overline`, `StatBlock`, `BrandMark`. `categoryIcon` guesses an icon from a category's name.
 
 ### 10.5 How the UI redraws
 
@@ -1184,7 +1184,7 @@ Everything here is a stretch goal or a deliberate decision for after launch (see
 - Editors can change or delete anyone's expenses and income (decision pending).
 - `ApiExceptionHandler` turns CHECK constraint failures into 409 instead of 400.
 - No way to change a member's role, transfer ownership, or leave a budget; no invite or accept step.
-- No update for transactions, members, or income entries.
+- No update for members or income entries.
 - Every paycheck is assumed to be the same amount; `autoGenerate` is just a flag.
 - POST and PUT for income sources answer with the server's today (the client reloads with `asOf`, so it does not show).
 - `deleteCategory`, `deleteIncomeSource`, and `updateIncomeSource` still answer 404 before 403 (through `requireCategoryEditor` / `requireIncomeEditor`); the `...OrNotFound` helpers could replace them in one line each.
@@ -1193,9 +1193,8 @@ Everything here is a stretch goal or a deliberate decision for after launch (see
 
 ### 14.3 Frontend
 
-- Every delete and × shows for every role; viewers get 403 banners.
-- Category × deletes the category and all its transactions with no confirmation.
-- Past period expenses cannot be deleted in the UI; `PeriodDetailScreen` is read only.
+- Edit and delete buttons are hidden for viewers by `Ledger.canEdit` (matches the member's `userId` to the signed in account). The server still enforces it.
+- After editing an expense in a past period, `PeriodDetailScreen` reloads its list, but its summary numbers stay as they were until you go back.
 - A future dated expense does not show until its period arrives.
 - The income dialog edits the paycheck before the server answers.
 - The Overview counts view only budgets, and Spent counts future dated expenses in the month while Income stops at today (decision pending).

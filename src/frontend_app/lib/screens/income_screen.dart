@@ -27,63 +27,66 @@ class IncomeScreen extends StatelessWidget {
     return CustomScrollView(
       slivers: [
         SliverToBoxAdapter(
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(20, 20, 20, 4),
-            child: Row(
-              children: [
-                Expanded(child: Text('Income', style: Theme.of(context).textTheme.headlineSmall)),
-                InkWell(
-                  key: const Key('add-income'),
-                  onTap: () => _add(context),
-                  child: const Padding(
-                    padding: EdgeInsets.all(4),
-                    child: Icon(Icons.add_circle_outline, color: AppColors.ink),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-        const SliverToBoxAdapter(
-          child: EmptyNote(
-            'Automatic income repeats on a schedule. Manual income, like a side hustle, stays at zero until you log it.',
+          child: PageHeader(
+            title: 'Income',
+            subtitle: 'Paychecks on a schedule and money you log by hand',
+            actions: [
+              CircleAction(
+                key: const Key('add-income'),
+                icon: Icons.add,
+                tooltip: 'Add income',
+                onTap: () => _add(context),
+              ),
+            ],
           ),
         ),
         if (ledger.incomes.isEmpty)
-          const SliverToBoxAdapter(child: EmptyNote('No income yet.')),
-        SliverList.builder(
-          itemCount: ledger.incomes.length,
-          itemBuilder: (context, index) {
-            final source = ledger.incomes[index];
-            return Column(
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.only(top: Space.s),
+              child: EmptyState(
+                icon: Icons.payments_outlined,
+                message: 'Automatic income repeats on a schedule. Manual income, like a side hustle, '
+                    'stays at zero until you log it.',
+                actionLabel: 'Add income',
+                onAction: () => _add(context),
+              ),
+            ),
+          )
+        else
+          SliverToBoxAdapter(
+            child: GroupCard(
               children: [
-                IncomeRow(
-                  ledger: ledger,
-                  source: source,
-                  budgetName: _nameFor(ledger, source.budgetId),
-                ),
-                if (index != ledger.incomes.length - 1)
-                  const Padding(padding: EdgeInsets.symmetric(horizontal: 20), child: Hairline()),
+                for (final source in ledger.incomes)
+                  IncomeRow(
+                    ledger: ledger,
+                    source: source,
+                    budgetName: _nameFor(ledger, source.budgetId),
+                  ),
               ],
-            );
-          },
-        ),
-        const SliverToBoxAdapter(child: SizedBox(height: 32)),
+            ),
+          ),
+        const SliverToBoxAdapter(child: SizedBox(height: Space.xxl)),
       ],
     );
   }
 }
 
+/// One paycheck or side hustle, as a row inside a GroupCard.
 class IncomeRow extends StatelessWidget {
   final Ledger ledger;
   final IncomeSource source;
   final String budgetName;
+
+  /// False on a budget's own screen, where the budget's name would just repeat.
+  final bool showBudget;
 
   const IncomeRow({
     super.key,
     required this.ledger,
     required this.source,
     required this.budgetName,
+    this.showBudget = true,
   });
 
   Future<void> _open(BuildContext context) async {
@@ -95,6 +98,7 @@ class IncomeRow extends StatelessWidget {
       );
       return;
     }
+    if (!_canEdit) return;
     final updated = await showIncomeDialog(
       context,
       budgets: ledger.budgets,
@@ -117,50 +121,80 @@ class IncomeRow extends StatelessWidget {
     if (payment != null) ledger.logSideHustle(source.id, payment);
   }
 
+  Future<void> _delete(BuildContext context) async {
+    final confirmed = await showConfirmDialog(
+      context,
+      title: 'Delete income',
+      message: source.kind.isAutomatic
+          ? 'Delete ${source.name}? It will stop counting toward your income.'
+          : 'Delete ${source.name} and everything logged for it?',
+    );
+    if (confirmed) ledger.removeIncome(source.id);
+  }
+
+  bool get _canEdit {
+    for (final budget in ledger.budgets) {
+      if (budget.id == source.budgetId) return ledger.canEdit(budget);
+    }
+    return true;
+  }
+
   @override
   Widget build(BuildContext context) {
     final now = DateTime.now();
     final isPaycheck = source.kind.isAutomatic;
     final nextPay = source.upcomingPayDate;
-    final schedule = isPaycheck
-        ? '$budgetName · ${source.frequency?.label ?? 'Monthly'}${nextPay != null ? ' · next ${dateShort(nextPay)}' : ''}'
-        : '$budgetName · Manual';
+    final schedule = [
+      if (showBudget) budgetName,
+      isPaycheck ? (source.frequency?.label ?? 'Monthly') : 'Manual',
+      if (isPaycheck && nextPay != null) 'next ${dateShort(nextPay)}',
+    ].join(' · ');
     final monthLine = isPaycheck
-        ? '${money(source.receivedDuring(now))} so far · ${money(source.expectedDuring(now))} this month'
+        ? '${money(source.receivedDuring(now))} so far of ${money(source.expectedDuring(now))} this month'
         : '${money(source.receivedDuring(now))} logged this month';
     final amount = isPaycheck ? source.paycheckAmount : source.totalLogged;
+    final canEdit = _canEdit;
 
-    return GlassCard(
-      tint: AppColors.moss,
+    return ListRow(
+      leading: IconBadge(
+        icon: isPaycheck ? Icons.payments_outlined : Icons.work_outline,
+        color: AppColors.moss,
+      ),
+      title: source.name,
+      subtitle: '$schedule\n$monthLine',
       onTap: () => _open(context),
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(12, 10, 4, 10),
-        child: Row(
-          children: [
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(source.name, style: const TextStyle(fontWeight: FontWeight.w600)),
-                  Text(schedule, style: const TextStyle(fontSize: 12, color: AppColors.inkFade)),
-                  Text(monthLine, style: const TextStyle(fontSize: 12, color: AppColors.inkFade)),
-                ],
-              ),
-            ),
-            Text(money(amount), style: ledgerNumber(size: 15, color: AppColors.moss)),
-            if (!isPaycheck)
-              TextButton(
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          AmountText(
+            money(amount),
+            detail: isPaycheck ? 'each' : 'total',
+            color: AppColors.moss,
+          ),
+          if (!isPaycheck && canEdit)
+            Padding(
+              padding: const EdgeInsets.only(left: Space.xs),
+              child: TextButton(
                 key: Key('log-${source.id}'),
                 onPressed: () => _log(context),
                 child: const Text('Log'),
               ),
-            RowAction(
-              icon: Icons.close,
-              color: AppColors.rust,
-              onTap: () => ledger.removeIncome(source.id),
             ),
-          ],
-        ),
+          if (canEdit)
+            PopupMenuButton<String>(
+              tooltip: 'More',
+              icon: const Icon(Icons.more_vert, size: 20, color: AppColors.inkFade),
+              onSelected: (choice) {
+                if (choice == 'delete') _delete(context);
+              },
+              itemBuilder: (context) => const [
+                PopupMenuItem<String>(
+                  value: 'delete',
+                  child: Text('Delete', style: TextStyle(color: AppColors.rust)),
+                ),
+              ],
+            ),
+        ],
       ),
     );
   }
@@ -210,19 +244,32 @@ class _SideHustleScreenState extends State<SideHustleScreen> {
     if (payment != null) widget.ledger.logSideHustle(widget.source.id, payment);
   }
 
+  Future<void> _removePayment(IncomeSource source, IncomePayment payment) async {
+    final confirmed = await showConfirmDialog(
+      context,
+      title: 'Delete entry',
+      message: 'Delete the ${money(payment.amount)} logged on ${dateShort(payment.date)}?',
+    );
+    if (confirmed) widget.ledger.removePayment(source.id, payment.id);
+  }
+
   @override
   Widget build(BuildContext context) {
     final source = _currentSource ?? widget.source;
     final now = DateTime.now();
+    final payments = [...source.payments]..sort((a, b) => b.date.compareTo(a.date));
     return Scaffold(
       appBar: AppBar(
         title: Text(source.name),
         actions: [
-          IconButton(
-            key: const Key('log-side-hustle'),
-            tooltip: 'Log money',
-            onPressed: _log,
-            icon: const Icon(Icons.add, color: AppColors.moss),
+          Padding(
+            padding: const EdgeInsets.only(right: Space.m),
+            child: CircleAction(
+              key: const Key('log-side-hustle'),
+              tooltip: 'Log money',
+              icon: Icons.add,
+              onTap: _log,
+            ),
           ),
         ],
       ),
@@ -230,53 +277,60 @@ class _SideHustleScreenState extends State<SideHustleScreen> {
         child: CustomScrollView(
           slivers: [
             SliverToBoxAdapter(
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(20, 8, 20, 0),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Text('Brought in', style: TextStyle(color: AppColors.inkFade)),
-                    const SizedBox(height: 4),
-                    Text(money(source.totalLogged), style: ledgerNumber(size: 28, color: AppColors.moss)),
-                    const SizedBox(height: 4),
-                    Text(
-                      '${money(source.receivedDuring(now))} this month',
-                      style: const TextStyle(color: AppColors.inkFade, fontSize: 13),
-                    ),
-                  ],
+              child: GlassCard(
+                child: Padding(
+                  padding: const EdgeInsets.all(Space.l + 4),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Overline('Brought in'),
+                      const SizedBox(height: Space.xs + 2),
+                      Text(money(source.totalLogged), style: ledgerNumber(size: 34, weight: FontWeight.w700, color: AppColors.moss)),
+                      const SizedBox(height: Space.xs),
+                      Text(
+                        '${money(source.receivedDuring(now))} this month',
+                        style: const TextStyle(color: AppColors.inkFade, fontSize: 13),
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),
             const SliverToBoxAdapter(child: SectionHeader(title: 'Logged')),
-            if (source.payments.isEmpty)
-              const SliverToBoxAdapter(
-                child: EmptyNote('Nothing logged yet. Add what this hustle brought in and the total updates.'),
-              ),
-            SliverList.builder(
-              itemCount: source.payments.length,
-              itemBuilder: (context, index) {
-                final payment = source.payments[index];
-                return Padding(
-                  padding: const EdgeInsets.fromLTRB(20, 8, 12, 8),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          dateShort(payment.date),
-                          style: const TextStyle(fontWeight: FontWeight.w600),
+            if (payments.isEmpty)
+              SliverToBoxAdapter(
+                child: EmptyState(
+                  icon: Icons.work_outline,
+                  message: 'Nothing logged yet. Add what this brought in and the total updates.',
+                  actionLabel: 'Log money',
+                  onAction: _log,
+                ),
+              )
+            else
+              SliverToBoxAdapter(
+                child: GroupCard(
+                  children: [
+                    for (final payment in payments)
+                      ListRow(
+                        leading: const IconBadge(icon: Icons.south_west, color: AppColors.moss),
+                        title: dateShort(payment.date),
+                        subtitle: '${payment.date.year}',
+                        trailing: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            AmountText(money(payment.amount), color: AppColors.moss),
+                            RowAction(
+                              icon: Icons.close,
+                              tooltip: 'Delete',
+                              onTap: () => _removePayment(source, payment),
+                            ),
+                          ],
                         ),
                       ),
-                      Text(money(payment.amount), style: ledgerNumber(size: 14, color: AppColors.moss)),
-                      RowAction(
-                        icon: Icons.close,
-                        color: AppColors.rust,
-                        onTap: () => widget.ledger.removePayment(source.id, payment.id),
-                      ),
-                    ],
-                  ),
-                );
-              },
-            ),
+                  ],
+                ),
+              ),
+            const SliverToBoxAdapter(child: SizedBox(height: Space.xxl)),
           ],
         ),
       ),

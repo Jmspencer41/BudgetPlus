@@ -7,6 +7,7 @@ import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -28,6 +29,18 @@ public class TransactionController {
 	@PostMapping
 	public TransactionResponse createTransaction(@Valid @RequestBody CreateTransactionRequest request) {
 		return transactionService.createTransaction(
+				request.categoryId(),
+				request.merchantName(),
+				request.description(),
+				request.amountCents(),
+				request.transactionDate()
+				);
+	}
+
+	@PutMapping("/{id}")
+	public TransactionResponse updateTransaction(@PathVariable UUID id, @Valid @RequestBody UpdateTransactionRequest request) {
+		return transactionService.updateTransaction(
+				id,
 				request.categoryId(),
 				request.merchantName(),
 				request.description(),

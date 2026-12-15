@@ -50,6 +50,43 @@ public class TransactionService {
 		return TransactionResponse.fromEntity(saved, savedMerchantName);
 	}
 
+	// Not @Transactional, for the same reason as createTransaction.
+	// The transaction can move to another category, but only one in the same budget,
+	// since stores belong to a budget and so does everyone's access.
+	public TransactionResponse updateTransaction(UUID transactionId, UUID categoryId, String merchantName, String description, long amountCents, LocalDate transactionDate) {
+		Transaction transaction = transactionRepository.findById(transactionId)
+			.orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Transaction not found"));
+		accessService.requireCategoryEditorOrNotFound(transaction.getCategoryId(), "Transaction not found"); // 404 for outsiders, 403 for viewers
+		Category currentCategory = accessService.requireCategoryMember(transaction.getCategoryId()); // already checked above, this just loads it
+
+		Category targetCategory = currentCategory;
+		if (!categoryId.equals(transaction.getCategoryId())) { // moving it
+			targetCategory = accessService.requireCategoryEditor(categoryId); // 404 or 403 for the new category
+			if (!targetCategory.getBudgetId().equals(currentCategory.getBudgetId())) {
+				throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "A transaction can only move to a category in the same budget");
+			}
+		}
+
+		Merchant merchant = merchantService.findOrCreate(targetCategory.getBudgetId(), merchantName); // null clears the store
+
+		transaction.setCategoryId(targetCategory.getId());
+		if (merchant != null) {
+			transaction.setMerchantId(merchant.getId());
+		} else {
+			transaction.setMerchantId(null);
+		}
+		transaction.setDescription(description);
+		transaction.setAmountCents(amountCents);
+		transaction.setTransactionDate(transactionDate);
+		Transaction saved = transactionRepository.save(transaction); // userId stays the person who logged it
+
+		String savedMerchantName = null;
+		if (merchant != null) {
+			savedMerchantName = merchant.getName();
+		}
+		return TransactionResponse.fromEntity(saved, savedMerchantName);
+	}
+
 	public void deleteTransaction(UUID transactionId) {
 		Transaction transaction = transactionRepository.findById(transactionId)
 			.orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Transaction not found"));

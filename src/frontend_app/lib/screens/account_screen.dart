@@ -77,10 +77,13 @@ class _AccountScreenState extends State<AccountScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       body: SpaceBackground(
+        maxWidth: 440, // a sign in form reads better narrow
         child: SafeArea(
           child: ListView(
-            padding: const EdgeInsets.fromLTRB(20, 28, 20, 32),
+            padding: const EdgeInsets.fromLTRB(Space.xl, 56, Space.xl, Space.xxl),
             children: [
+              const BrandMark(),
+              const SizedBox(height: 40),
               Text(
                 _showSignIn ? 'Sign in' : 'Create account',
                 style: Theme.of(context).textTheme.headlineSmall,

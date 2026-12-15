@@ -118,6 +118,67 @@ void main() {
     expect(find.text('walmart'), findsNothing);
   });
 
+  testWidgets('an expense can be edited and moved, and a category renamed', (tester) async {
+    await _createAccount(tester);
+
+    await tester.tap(find.byIcon(Icons.folder_shared_outlined));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('add-budget')));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('budget-name-field')), 'Household');
+    await tester.tap(find.text('Create'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Household').first);
+    await tester.pumpAndSettle();
+
+    for (final name in ['Gas', 'Groceries']) {
+      await tester.tap(find.byKey(const Key('add-category')));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byKey(const Key('category-name-field')), name);
+      await tester.enterText(find.byKey(const Key('category-amount-field')), '100');
+      await tester.tap(find.widgetWithText(FilledButton, 'Add'));
+      await tester.pumpAndSettle();
+    }
+
+    await tester.tap(find.text('Groceries'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('add-expense')));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('expense-label-field')), 'Store');
+    await tester.enterText(find.byKey(const Key('expense-amount-field')), '42.50');
+    await tester.tap(find.widgetWithText(FilledButton, 'Add'));
+    await tester.pumpAndSettle();
+
+    // Tap the expense, change the amount, and move it to Gas.
+    await tester.tap(find.text('Store'));
+    await tester.pumpAndSettle();
+    expect(find.text('Edit expense'), findsOneWidget);
+    await tester.enterText(find.byKey(const Key('expense-amount-field')), '60');
+    await tester.tap(find.byKey(const Key('expense-category-field')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Gas').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Store'), findsNothing);
+
+    // Rename the category from its app bar.
+    await tester.tap(find.byKey(const Key('edit-category')));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('category-name-field')), 'Food');
+    await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+    await tester.pumpAndSettle();
+    expect(find.text('Food'), findsWidgets);
+
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Gas'));
+    await tester.pumpAndSettle();
+    expect(find.text('Store'), findsOneWidget);
+    expect(find.text('\$60.00'), findsWidgets);
+  });
+
   testWidgets('a side hustle total updates when money is logged', (tester) async {
     await _createAccount(tester);
 

@@ -69,10 +69,13 @@ class _SetupScreenState extends State<SetupScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       body: SpaceBackground(
+        maxWidth: 440, // a sign in form reads better narrow
         child: SafeArea(
           child: ListView(
-            padding: const EdgeInsets.fromLTRB(20, 28, 20, 32),
+            padding: const EdgeInsets.fromLTRB(Space.xl, 56, Space.xl, Space.xxl),
             children: [
+              const BrandMark(),
+              const SizedBox(height: 40),
               Text('Set up your server', style: Theme.of(context).textTheme.headlineSmall),
               const SizedBox(height: 8),
               const Text(

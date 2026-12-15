@@ -140,15 +140,44 @@ class BudgetApi {
     DateTime? anchorDate,
     required double target,
   }) async {
-    final isGoal = kind == CategoryKind.goal;
     await _object('POST', '/api/categories', {
       'budgetId': budgetId,
+      ..._categoryFields(name: name, kind: kind, frequency: frequency, anchorDate: anchorDate, target: target),
+    });
+  }
+
+  /// Everything about a category can change except its budget.
+  Future<void> updateCategory({
+    required String categoryId,
+    required String name,
+    required CategoryKind kind,
+    required CategoryFrequency frequency,
+    DateTime? anchorDate,
+    required double target,
+  }) async {
+    await _object(
+      'PUT',
+      '/api/categories/$categoryId',
+      _categoryFields(name: name, kind: kind, frequency: frequency, anchorDate: anchorDate, target: target),
+    );
+  }
+
+  /// The fields that POST and PUT share. Goals send no frequency or anchor date.
+  Map<String, dynamic> _categoryFields({
+    required String name,
+    required CategoryKind kind,
+    required CategoryFrequency frequency,
+    DateTime? anchorDate,
+    required double target,
+  }) {
+    final isGoal = kind == CategoryKind.goal;
+    return {
       'name': name,
       'categoryType': isGoal ? 'GOAL' : 'RECURRING',
       'frequency': isGoal ? null : frequency.name.toUpperCase(),
       'amountCents': _cents(target),
       'anchorDate': isGoal || anchorDate == null ? null : _date(anchorDate),
-    });
+    };
   }
 
   Future<void> addExpense({
@@ -160,11 +189,37 @@ class BudgetApi {
   }) async {
     await _object('POST', '/api/transactions', {
       'categoryId': categoryId,
+      ..._expenseFields(merchant: merchant, label: label, amount: amount, date: date),
+    });
+  }
+
+  /// [categoryId] can be a different category on the same budget, which moves the expense there.
+  Future<void> updateExpense({
+    required String transactionId,
+    required String categoryId,
+    String? merchant,
+    required String label,
+    required double amount,
+    required DateTime date,
+  }) async {
+    await _object('PUT', '/api/transactions/$transactionId', {
+      'categoryId': categoryId,
+      ..._expenseFields(merchant: merchant, label: label, amount: amount, date: date),
+    });
+  }
+
+  Map<String, dynamic> _expenseFields({
+    String? merchant,
+    required String label,
+    required double amount,
+    required DateTime date,
+  }) {
+    return {
       'merchantName': merchant, // null when no store; the server finds or creates the store by name
       'description': label,
       'amountCents': _cents(amount),
       'transactionDate': _date(date),
-    });
+    };
   }
 
   /// Store names already used on this budget, for the suggestions under "Where was it from".

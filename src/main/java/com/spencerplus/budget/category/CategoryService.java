@@ -31,16 +31,8 @@ public class CategoryService {
 	
 	public Category createCategory(UUID budgetId, String name, CategoryType categoryType, Frequency frequency, long amountCents, LocalDate anchorDate) {
 		accessService.requireEditor(budgetId);
-		if (categoryType == CategoryType.RECURRING) {
-			if (frequency == null || anchorDate == null) {
-				throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Recurring categories require a frequency and anchor date");
-			}
-		} else if (categoryType == CategoryType.GOAL) {
-			if (frequency != null || anchorDate != null) {
-				throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Goal categories cannot have a frequency or anchor date");
-			}
-		}
-		
+		validateSchedule(categoryType, frequency, anchorDate);
+
 		Category category = new Category();
 		category.setBudgetId(budgetId);
 		category.setName(name);
@@ -51,6 +43,33 @@ public class CategoryService {
 		return categoryRepository.save(category);
 	}
 	
+	// Everything but the budget can change. Transactions stay attached, so switching a recurring
+	// limit to a goal (or back) just changes how the same transactions are counted.
+	public Category updateCategory(UUID categoryId, String name, CategoryType categoryType, Frequency frequency, long amountCents, LocalDate anchorDate) {
+		Category category = accessService.requireCategoryEditor(categoryId); // same check as delete
+		validateSchedule(categoryType, frequency, anchorDate); // same rules as create
+
+		category.setName(name);
+		category.setCategoryType(categoryType);
+		category.setFrequency(frequency);
+		category.setAmountCents(amountCents);
+		category.setAnchorDate(anchorDate);
+		return categoryRepository.save(category);
+	}
+
+	// Recurring needs both a frequency and an anchor date; a goal has neither. Matches chk_categories_anchor_date in V6.
+	private void validateSchedule(CategoryType categoryType, Frequency frequency, LocalDate anchorDate) {
+		if (categoryType == CategoryType.RECURRING) {
+			if (frequency == null || anchorDate == null) {
+				throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Recurring categories require a frequency and anchor date");
+			}
+		} else if (categoryType == CategoryType.GOAL) {
+			if (frequency != null || anchorDate != null) {
+				throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Goal categories cannot have a frequency or anchor date");
+			}
+		}
+	}
+
 	public void deleteCategory(UUID categoryId) {
 		accessService.requireCategoryEditor(categoryId);
 		categoryRepository.deleteById(categoryId);

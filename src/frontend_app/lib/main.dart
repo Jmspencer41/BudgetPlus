@@ -97,16 +97,33 @@ class _HomeShellState extends State<HomeShell> {
           child: Column(
             children: [
               if (widget.ledger.error != null)
-                Material(
-                  color: AppColors.rust.withValues(alpha: 0.16),
-                  child: Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
-                    child: Row(
-                      children: [
-                        const Icon(Icons.error_outline, color: AppColors.rust, size: 18),
-                        const SizedBox(width: 8),
-                        Expanded(child: Text(widget.ledger.error!, style: const TextStyle(color: AppColors.rust))),
-                      ],
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(Space.page, Space.s, Space.page, 0),
+                  child: Material(
+                    color: AppColors.rust.withValues(alpha: 0.14),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                      side: BorderSide(color: AppColors.rust.withValues(alpha: 0.3)),
+                    ),
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(Space.m, Space.s, Space.xs, Space.s),
+                      child: Row(
+                        children: [
+                          const Icon(Icons.error_outline, color: AppColors.rust, size: 18),
+                          const SizedBox(width: Space.s),
+                          Expanded(
+                            child: Text(
+                              widget.ledger.error!,
+                              style: const TextStyle(color: AppColors.ink, fontSize: 13.5),
+                            ),
+                          ),
+                          RowAction(
+                            icon: Icons.close,
+                            tooltip: 'Dismiss',
+                            onTap: widget.ledger.clearError,
+                          ),
+                        ],
+                      ),
                     ),
                   ),
                 ),
@@ -116,17 +133,18 @@ class _HomeShellState extends State<HomeShell> {
         ),
       ),
       bottomNavigationBar: DecoratedBox(
-        decoration: const BoxDecoration(
+        decoration: BoxDecoration(
           color: AppColors.paper,
-          border: Border(top: BorderSide(color: AppColors.hairline)),
+          border: Border(top: BorderSide(color: Colors.white.withValues(alpha: 0.06))),
         ),
         child: NavigationBar(
+          height: 68,
           selectedIndex: _index,
           onDestinationSelected: (index) => setState(() => _index = index),
           destinations: const [
             NavigationDestination(
-              icon: Icon(Icons.receipt_long_outlined),
-              selectedIcon: Icon(Icons.receipt_long),
+              icon: Icon(Icons.space_dashboard_outlined),
+              selectedIcon: Icon(Icons.space_dashboard),
               label: 'Overview',
             ),
             NavigationDestination(

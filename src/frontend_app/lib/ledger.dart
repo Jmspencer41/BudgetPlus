@@ -99,6 +99,13 @@ class Ledger extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Hides the error banner.
+  void clearError() {
+    if (error == null) return;
+    error = null;
+    notifyListeners();
+  }
+
   /// Local only mode. On a server, accounts come from first run setup or from the admin.
   void createAccount(Account next) {
     if (_remote) return;
@@ -269,6 +276,30 @@ class Ledger extends ChangeNotifier {
     _touch();
   }
 
+  /// Saves new values for an existing category. [updated] carries the category's own id.
+  void updateCategory(String budgetId, BudgetCategory updated) {
+    if (_remote) {
+      _remoteAction(() => _api.updateCategory(
+            categoryId: updated.id,
+            name: updated.name,
+            kind: updated.kind,
+            frequency: updated.frequency,
+            anchorDate: updated.anchorDate,
+            target: updated.target,
+          ));
+      return;
+    }
+    final category = _category(budgetId, updated.id);
+    if (category == null) return;
+    category
+      ..name = updated.name
+      ..kind = updated.kind
+      ..frequency = updated.frequency
+      ..anchorDate = updated.anchorDate
+      ..target = updated.target;
+    _touch();
+  }
+
   void removeCategory(String budgetId, String categoryId) {
     if (_remote) {
       _remoteAction(() => _api.deleteCategory(categoryId));
@@ -345,6 +376,41 @@ class Ledger extends ChangeNotifier {
       }
     }
     return expense;
+  }
+
+  /// Saves new values for an existing expense. When [toCategoryId] differs from
+  /// [fromCategoryId] the expense moves to that category (same budget only).
+  void updateExpense(String budgetId, String fromCategoryId, String toCategoryId, Expense updated) {
+    if (_remote) {
+      _remoteAction(() => _api.updateExpense(
+            transactionId: updated.id,
+            categoryId: toCategoryId,
+            merchant: updated.merchant,
+            label: updated.label,
+            amount: updated.amount,
+            date: updated.date,
+          ));
+      return;
+    }
+    final from = _category(budgetId, fromCategoryId);
+    final to = _category(budgetId, toCategoryId);
+    if (from == null || to == null) return;
+    var index = -1;
+    for (var i = 0; i < from.expenses.length; i++) {
+      if (from.expenses[i].id == updated.id) {
+        index = i;
+        break;
+      }
+    }
+    if (index < 0) return;
+    final saved = _withKnownMerchant(budgetId, updated);
+    if (identical(from, to)) {
+      from.expenses[index] = saved; // keeps its place in the list
+    } else {
+      from.expenses.removeAt(index);
+      to.expenses.insert(0, saved);
+    }
+    _touch();
   }
 
   void removeExpense(String budgetId, String categoryId, String expenseId) {
@@ -451,6 +517,28 @@ class Ledger extends ChangeNotifier {
 
   double spentDuring(DateTime month) {
     return budgets.fold(0, (sum, budget) => sum + budget.spentDuring(month));
+  }
+
+  /// The budget a category belongs to, or null when it is gone.
+  Budget? budgetForCategory(String categoryId) {
+    for (final budget in budgets) {
+      for (final category in budget.categories) {
+        if (category.id == categoryId) return budget;
+      }
+    }
+    return null;
+  }
+
+  /// False for viewers, so the app can hide buttons the server would refuse with a 403.
+  /// When the role can't be worked out it answers true and leaves the decision to the server.
+  bool canEdit(Budget budget) {
+    if (!_remote) return true;
+    final userId = account?.id;
+    if (userId == null) return true;
+    for (final member in budget.members) {
+      if (member.userId == userId) return member.role != BudgetRole.viewer;
+    }
+    return true;
   }
 
   Budget? _budget(String id) {

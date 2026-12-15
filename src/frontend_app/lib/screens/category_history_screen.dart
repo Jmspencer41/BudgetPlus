@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../dialogs.dart';
 import '../format.dart';
 import '../ledger.dart';
 import '../models.dart';
@@ -25,7 +26,22 @@ class _CategoryHistoryScreenState extends State<CategoryHistoryScreen> {
   @override
   void initState() {
     super.initState();
+    widget.ledger.addListener(_onLedger);
     _future = widget.ledger.loadHistory(widget.category.id, periods: _count);
+  }
+
+  @override
+  void dispose() {
+    widget.ledger.removeListener(_onLedger);
+    super.dispose();
+  }
+
+  /// An expense was edited or deleted somewhere: the totals may have changed.
+  void _onLedger() {
+    if (!mounted) return;
+    setState(() {
+      _future = widget.ledger.loadHistory(widget.category.id, periods: _count);
+    });
   }
 
   void _showMore() {
@@ -95,34 +111,41 @@ class _HistoryList extends StatelessWidget {
     return CustomScrollView(
       slivers: [
         SliverToBoxAdapter(
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(20, 8, 20, 8),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'Over the limit in $overCount of ${history.length} periods',
-                  style: TextStyle(
-                    color: overCount > 0 ? AppColors.rust : AppColors.inkFade,
-                    fontWeight: FontWeight.w600,
+          child: GlassCard(
+            child: Padding(
+              padding: const EdgeInsets.all(Space.l + 4),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  StatBlock(
+                    label: 'Average',
+                    value: money(average),
+                    detail: 'per period',
                   ),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  'Average ${money(average)} per period',
-                  style: const TextStyle(color: AppColors.inkFade, fontSize: 13),
-                ),
-              ],
+                  StatBlock(
+                    label: 'Over the limit',
+                    value: '$overCount of ${history.length}',
+                    detail: 'periods',
+                    color: overCount > 0 ? AppColors.rust : AppColors.moss,
+                  ),
+                ],
+              ),
             ),
           ),
         ),
-        SliverList.builder(
-          itemCount: history.length,
-          itemBuilder: (context, index) => PeriodRow(
-            period: history[index],
-            isCurrent: index == 0,
-            ledger: ledger,
-            category: category,
+        const SliverToBoxAdapter(child: SectionHeader(title: 'Periods')),
+        SliverToBoxAdapter(
+          child: GroupCard(
+            dividerIndent: Space.l,
+            children: [
+              for (var index = 0; index < history.length; index++)
+                PeriodRow(
+                  period: history[index],
+                  isCurrent: index == 0,
+                  ledger: ledger,
+                  category: category,
+                ),
+            ],
           ),
         ),
         if (canShowMore)
@@ -131,7 +154,7 @@ class _HistoryList extends StatelessWidget {
               child: TextButton(onPressed: onShowMore, child: const Text('Show more')),
             ),
           ),
-        const SliverToBoxAdapter(child: SizedBox(height: 32)),
+        const SliverToBoxAdapter(child: SizedBox(height: Space.xxl)),
       ],
     );
   }
@@ -158,8 +181,27 @@ class PeriodRow extends StatelessWidget {
     final ledger = this.ledger;
     final category = this.category;
     final tappable = ledger != null && category != null;
-    return GlassCard(
-      tint: color,
+    final status = period.isOver ? 'Over by ${money(-period.remaining)}' : '${money(period.remaining)} left';
+    return ListRow(
+      title: periodRange(period.start, period.end),
+      subtitle: isCurrent ? 'Current · $status' : status,
+      subtitleColor: period.isOver ? AppColors.rust : null,
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          AmountText(
+            money(period.spent),
+            detail: 'of ${money(period.limit)}',
+            color: period.isOver ? AppColors.rust : AppColors.ink,
+          ),
+          if (tappable)
+            const Padding(
+              padding: EdgeInsets.only(left: Space.xs),
+              child: Icon(Icons.chevron_right, size: 20, color: AppColors.inkFade),
+            ),
+        ],
+      ),
+      below: FillBar(fraction: period.fraction, color: color),
       onTap: tappable
           ? () => Navigator.of(context).push(
                 MaterialPageRoute(
@@ -167,41 +209,6 @@ class PeriodRow extends StatelessWidget {
                 ),
               )
           : null,
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(14, 10, 8, 12),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Expanded(
-                  child: Text(periodRange(period.start, period.end), style: const TextStyle(fontWeight: FontWeight.w600)),
-                ),
-                if (isCurrent)
-                  const Padding(
-                    padding: EdgeInsets.only(right: 8),
-                    child: Text('Current', style: TextStyle(fontSize: 11, color: AppColors.moss)),
-                  ),
-                Text(
-                  '${money(period.spent)} / ${money(period.limit)}',
-                  style: ledgerNumber(size: 13, color: color),
-                ),
-                if (tappable) const Icon(Icons.chevron_right, size: 18, color: AppColors.inkFade),
-              ],
-            ),
-            const SizedBox(height: 4),
-            Text(
-              period.isOver ? 'Over by ${money(-period.remaining)}' : '${money(period.remaining)} left',
-              style: TextStyle(fontSize: 12, color: period.isOver ? AppColors.rust : AppColors.inkFade),
-            ),
-            const SizedBox(height: 6),
-            Padding(
-              padding: const EdgeInsets.only(right: 6),
-              child: FillBar(fraction: period.fraction, color: color),
-            ),
-          ],
-        ),
-      ),
     );
   }
 }
@@ -229,6 +236,17 @@ class _PeriodDetailScreenState extends State<PeriodDetailScreen> {
   @override
   void initState() {
     super.initState();
+    widget.ledger.addListener(_onLedger);
+    _load();
+  }
+
+  @override
+  void dispose() {
+    widget.ledger.removeListener(_onLedger);
+    super.dispose();
+  }
+
+  void _load() {
     _future = widget.ledger.loadExpenses(
       widget.category.id,
       from: widget.period.start,
@@ -236,35 +254,63 @@ class _PeriodDetailScreenState extends State<PeriodDetailScreen> {
     );
   }
 
+  /// An edit or delete finished: fetch this period's list again.
+  void _onLedger() {
+    if (!mounted) return;
+    setState(_load);
+  }
+
   @override
   Widget build(BuildContext context) {
     final period = widget.period;
     final color = spendColor(period.spent, period.limit);
+    final budget = widget.ledger.budgetForCategory(widget.category.id);
+    final canEdit = budget != null && widget.ledger.canEdit(budget);
     return Scaffold(
       appBar: AppBar(title: Text(widget.category.name)),
       body: SpaceBackground(
         child: CustomScrollView(
           slivers: [
             SliverToBoxAdapter(
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(20, 8, 20, 0),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(periodRange(period.start, period.end), style: const TextStyle(color: AppColors.inkFade)),
-                    const SizedBox(height: 4),
-                    Text(
-                      '${money(period.spent)} / ${money(period.limit)}',
-                      style: ledgerNumber(size: 28, color: color),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      period.isOver ? 'Over by ${money(-period.remaining)}' : '${money(period.remaining)} left',
-                      style: TextStyle(color: period.isOver ? AppColors.rust : AppColors.inkFade, fontSize: 13),
-                    ),
-                    const SizedBox(height: 10),
-                    FillBar(fraction: period.fraction, color: color),
-                  ],
+              child: GlassCard(
+                tint: period.isOver ? AppColors.rust : null,
+                child: Padding(
+                  padding: const EdgeInsets.all(Space.l + 4),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Overline(periodRange(period.start, period.end)),
+                      const SizedBox(height: Space.s),
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.end,
+                        children: [
+                          Text(
+                            money(period.spent),
+                            style: ledgerNumber(
+                              size: 30,
+                              weight: FontWeight.w700,
+                              color: period.isOver ? AppColors.rust : AppColors.ink,
+                            ),
+                          ),
+                          const SizedBox(width: Space.s),
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 3),
+                            child: Text(
+                              'of ${money(period.limit)}',
+                              style: ledgerNumber(size: 14, weight: FontWeight.w500, color: AppColors.inkFade),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: Space.m),
+                      FillBar(fraction: period.fraction, color: color, height: 8),
+                      const SizedBox(height: Space.s),
+                      Text(
+                        period.isOver ? 'Over by ${money(-period.remaining)}' : '${money(period.remaining)} left',
+                        style: TextStyle(color: period.isOver ? AppColors.rust : AppColors.inkFade, fontSize: 13),
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -278,46 +324,43 @@ class _PeriodDetailScreenState extends State<PeriodDetailScreen> {
                   }
                   if (!snapshot.hasData) {
                     return const Padding(
-                      padding: EdgeInsets.all(16),
+                      padding: EdgeInsets.all(Space.l),
                       child: Center(child: CircularProgressIndicator()),
                     );
                   }
-                  final expenses = snapshot.data!;
+                  final expenses = [...snapshot.data!]..sort((a, b) => b.date.compareTo(a.date));
                   if (expenses.isEmpty) {
-                    return const EmptyNote('No transactions in this period.');
+                    return const EmptyState(
+                      icon: Icons.receipt_long_outlined,
+                      message: 'No transactions in this period.',
+                    );
                   }
-                  expenses.sort((a, b) => b.date.compareTo(a.date));
-                  return Column(
+                  return GroupCard(
                     children: [
                       for (final expense in expenses)
-                        Padding(
-                          padding: const EdgeInsets.fromLTRB(20, 8, 20, 8),
-                          child: Row(
-                            children: [
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(expense.headline, style: const TextStyle(fontWeight: FontWeight.w600)),
-                                    Text(
-                                      expense.merchant == null
-                                          ? dateShort(expense.date)
-                                          : '${expense.label} · ${dateShort(expense.date)}',
-                                      style: const TextStyle(fontSize: 12, color: AppColors.inkFade),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              Text(money(expense.amount), style: ledgerNumber(size: 14, color: color)),
-                            ],
-                          ),
+                        ListRow(
+                          leading: expenseBadge(expense, category: widget.category),
+                          title: expense.headline,
+                          subtitle: expense.merchant == null
+                              ? dateShort(expense.date)
+                              : '${expense.label} · ${dateShort(expense.date)}',
+                          trailing: AmountText(money(expense.amount)),
+                          onTap: canEdit
+                              ? () => editExpense(
+                                    context,
+                                    ledger: widget.ledger,
+                                    budget: budget!, // canEdit is only true when the budget was found
+                                    categoryId: widget.category.id,
+                                    expense: expense,
+                                  )
+                              : null,
                         ),
                     ],
                   );
                 },
               ),
             ),
-            const SliverToBoxAdapter(child: SizedBox(height: 32)),
+            const SliverToBoxAdapter(child: SizedBox(height: Space.xxl)),
           ],
         ),
       ),

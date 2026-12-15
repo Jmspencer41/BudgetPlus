@@ -6,6 +6,7 @@ import java.util.UUID;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -36,6 +37,19 @@ public class CategoryController {
 		return CategoryResponse.fromEntity(category, categoryService.getCurrentPeriod(category)); 
 	}
 	
+	@PutMapping("/{id}")
+	public CategoryResponse updateCategory(@PathVariable UUID id, @Valid @RequestBody UpdateCategoryRequest request) {
+		Category category = categoryService.updateCategory(
+				id,
+				request.name(),
+				request.categoryType(),
+				request.frequency(),
+				request.amountCents(),
+				request.anchorDate()
+				);
+		return CategoryResponse.fromEntity(category, categoryService.getCurrentPeriod(category));
+	}
+
 	@DeleteMapping("/{id}")
 	public void deleteCategory(@PathVariable UUID id) {
 	    categoryService.deleteCategory(id);

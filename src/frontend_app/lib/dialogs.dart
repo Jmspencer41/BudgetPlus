@@ -128,9 +128,6 @@ class _CreateBudgetDialogState extends State<_CreateBudgetDialog> {
                     Chip(
                       label: Text('${member.name} · ${member.role.label}', style: const TextStyle(fontSize: 11)),
                       visualDensity: VisualDensity.compact,
-                      backgroundColor: AppColors.paper,
-                      side: const BorderSide(color: AppColors.hairline),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(2)),
                       onDeleted: () => setState(() => _members.remove(member)),
                     ),
                 ],
@@ -257,15 +254,18 @@ class _AddMemberDialogState extends State<_AddMemberDialog> {
   }
 }
 
-Future<BudgetCategory?> showCategoryDialog(BuildContext context) {
+/// Add a category, or edit [existing] when one is given.
+Future<BudgetCategory?> showCategoryDialog(BuildContext context, {BudgetCategory? existing}) {
   return showDialog<BudgetCategory>(
     context: context,
-    builder: (_) => const _CategoryDialog(),
+    builder: (_) => _CategoryDialog(existing: existing),
   );
 }
 
 class _CategoryDialog extends StatefulWidget {
-  const _CategoryDialog();
+  final BudgetCategory? existing;
+
+  const _CategoryDialog({this.existing});
 
   @override
   State<_CategoryDialog> createState() => _CategoryDialogState();
@@ -282,16 +282,61 @@ DateTime _today() {
 
 String _longDate(DateTime date) => '${dateShort(date)}, ${date.year}';
 
+/// "42.50" for a text field, without a dollar sign or commas.
+String _plainAmount(double amount) => amount.toStringAsFixed(2);
+
 class _CategoryDialogState extends State<_CategoryDialog> {
-  final _nameController = TextEditingController();
-  final _amountController = TextEditingController();
-  CategoryKind _kind = CategoryKind.recurring;
-  CategoryFrequency _frequency = CategoryFrequency.monthly;
+  late final TextEditingController _nameController;
+  late final TextEditingController _amountController;
+  late CategoryKind _kind;
+  late CategoryFrequency _frequency;
   _StartMode _startMode = _StartMode.calendar;
   int _weekday = DateTime.now().weekday;
   int _dayOfMonth = DateTime.now().day;
   DateTime _specificDate = _today();
+
+  /// Editing only. Stays false until the type, how often, or the start changes.
+  /// Until then the saved anchor date is kept, so the periods and history stay exactly as they were.
+  bool _scheduleChanged = false;
   String? _error;
+
+  bool get _editing => widget.existing != null;
+
+  @override
+  void initState() {
+    super.initState();
+    final existing = widget.existing;
+    _nameController = TextEditingController(text: existing?.name ?? '');
+    _amountController = TextEditingController(text: existing == null ? '' : _plainAmount(existing.target));
+    _kind = existing?.kind ?? CategoryKind.recurring;
+    _frequency = existing?.frequency ?? CategoryFrequency.monthly;
+    final anchor = existing?.anchorDate;
+    if (anchor != null) _loadStartFrom(anchor);
+  }
+
+  /// Fills the start options from a saved anchor date, so the dialog opens showing the current schedule.
+  void _loadStartFrom(DateTime anchor) {
+    final day = DateTime(anchor.year, anchor.month, anchor.day);
+    final today = _today();
+    _specificDate = day.isAfter(today) ? today : day; // the date pickers stop at today
+    _weekday = day.weekday;
+    _dayOfMonth = day.day;
+    final firstOfMonth = day.day == 1;
+    switch (_frequency) {
+      case CategoryFrequency.monthly:
+        _startMode = firstOfMonth ? _StartMode.calendar : _StartMode.specific;
+      case CategoryFrequency.quarterly:
+        _startMode = firstOfMonth && (day.month - 1) % 3 == 0 ? _StartMode.calendar : _StartMode.specific;
+      case CategoryFrequency.semiannually:
+        _startMode = firstOfMonth && (day.month == 1 || day.month == 7) ? _StartMode.calendar : _StartMode.specific;
+      case CategoryFrequency.yearly:
+        _startMode = firstOfMonth && day.month == 1 ? _StartMode.calendar : _StartMode.specific;
+      case CategoryFrequency.daily:
+      case CategoryFrequency.weekly:
+      case CategoryFrequency.biweekly:
+        _startMode = _StartMode.calendar;
+    }
+  }
 
   @override
   void dispose() {
@@ -300,8 +345,18 @@ class _CategoryDialogState extends State<_CategoryDialog> {
     super.dispose();
   }
 
+  /// Any change to the schedule goes through here so editing knows to pick a new anchor.
+  void _changeSchedule(VoidCallback change) {
+    setState(() {
+      change();
+      _scheduleChanged = true;
+    });
+  }
+
   DateTime? _anchorDate() {
     if (_kind == CategoryKind.goal) return null;
+    final saved = widget.existing?.anchorDate;
+    if (saved != null && !_scheduleChanged) return saved;
     final today = _today();
     switch (_frequency) {
       case CategoryFrequency.daily:
@@ -355,7 +410,7 @@ class _CategoryDialogState extends State<_CategoryDialog> {
       firstDate: DateTime(2000),
       lastDate: _today(),
     );
-    if (picked != null) setState(() => _specificDate = picked);
+    if (picked != null) _changeSchedule(() => _specificDate = picked);
   }
 
   String _calendarLabel() {
@@ -380,23 +435,17 @@ class _CategoryDialogState extends State<_CategoryDialog> {
         ChoiceChip(
           label: Text(_calendarLabel()),
           selected: _startMode == _StartMode.calendar,
-          onSelected: (_) => setState(() => _startMode = _StartMode.calendar),
+          onSelected: (_) {
+            if (_startMode != _StartMode.calendar) _changeSchedule(() => _startMode = _StartMode.calendar);
+          },
         ),
         ChoiceChip(
           label: Text(_frequency == CategoryFrequency.monthly ? 'Specific day' : 'Specific date'),
           selected: _startMode == _StartMode.specific,
-          onSelected: (_) => setState(() => _startMode = _StartMode.specific),
+          onSelected: (_) {
+            if (_startMode != _StartMode.specific) _changeSchedule(() => _startMode = _StartMode.specific);
+          },
         ),
-      ],
-    );
-  }
-
-  Widget _specificDateButton(String label) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(label, style: const TextStyle(fontSize: 12, color: AppColors.inkFade)),
-        TextButton(onPressed: _pickSpecificDate, child: Text(_longDate(_specificDate))),
       ],
     );
   }
@@ -416,13 +465,15 @@ class _CategoryDialogState extends State<_CategoryDialog> {
               for (var day = 1; day <= 7; day++)
                 DropdownMenuItem(value: day, child: Text(_weekdayNames[day - 1])),
             ],
-            onChanged: (day) => setState(() => _weekday = day ?? _weekday),
+            onChanged: (day) {
+              if (day != null && day != _weekday) _changeSchedule(() => _weekday = day);
+            },
           ),
         ];
       case CategoryFrequency.biweekly:
         return [
           const SizedBox(height: 12),
-          _specificDateButton('First day of a 2 week period'),
+          DateField(label: 'First day of a 2 week period', date: _specificDate, onTap: _pickSpecificDate),
         ];
       case CategoryFrequency.monthly:
         return [
@@ -437,13 +488,12 @@ class _CategoryDialogState extends State<_CategoryDialog> {
                 for (var day = 1; day <= 31; day++)
                   DropdownMenuItem(value: day, child: Text('$day')),
               ],
-              onChanged: (day) => setState(() => _dayOfMonth = day ?? _dayOfMonth),
+              onChanged: (day) {
+                if (day != null && day != _dayOfMonth) _changeSchedule(() => _dayOfMonth = day);
+              },
             ),
             const SizedBox(height: 4),
-            const Text(
-              'In shorter months, days past the end use the last day.',
-              style: TextStyle(fontSize: 12, color: AppColors.inkFade),
-            ),
+            const HelperText('In shorter months, days past the end use the last day.'),
           ],
         ];
       case CategoryFrequency.quarterly:
@@ -453,11 +503,46 @@ class _CategoryDialogState extends State<_CategoryDialog> {
           const SizedBox(height: 12),
           _startModeChips(),
           if (_startMode == _StartMode.specific) ...[
-            const SizedBox(height: 8),
-            _specificDateButton('First day of a period'),
+            const SizedBox(height: 12),
+            DateField(label: 'First day of a period', date: _specificDate, onTap: _pickSpecificDate),
           ],
         ];
     }
+  }
+
+  /// The line under the schedule options. When editing, also says what the change does to past entries.
+  List<Widget> _scheduleNotes(DateTime? anchor) {
+    final existing = widget.existing;
+    final notes = <Widget>[];
+    if (anchor != null) {
+      final keeping = existing != null && !_scheduleChanged && existing.anchorDate != null;
+      notes.add(
+        HelperText(
+          keeping
+              ? 'Keeps its current schedule. Change how often it resets or when it starts to pick a new one.'
+              : 'Current period starts ${_longDate(anchor)}.',
+        ),
+      );
+    }
+    if (existing != null && existing.expenses.isNotEmpty) {
+      if (existing.kind != _kind) {
+        notes.add(
+          HelperText(
+            _kind == CategoryKind.goal
+                ? 'Everything already logged here will count toward the goal.'
+                : 'Only entries in the current period will count against the limit.',
+            color: AppColors.gold,
+          ),
+        );
+      } else if (_kind == CategoryKind.recurring && _scheduleChanged) {
+        notes.add(const HelperText('Past expenses will be grouped into the new periods.', color: AppColors.gold));
+      }
+    }
+    if (notes.isEmpty) return [];
+    return [
+      const SizedBox(height: 8),
+      for (final note in notes) Padding(padding: const EdgeInsets.only(bottom: 4), child: note),
+    ];
   }
 
   @override
@@ -465,7 +550,7 @@ class _CategoryDialogState extends State<_CategoryDialog> {
     final recurring = _kind == CategoryKind.recurring;
     final anchor = _anchorDate();
     return AlertDialog(
-      title: const Text('Add category'),
+      title: Text(_editing ? 'Edit category' : 'Add category'),
       content: SingleChildScrollView(
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -474,7 +559,8 @@ class _CategoryDialogState extends State<_CategoryDialog> {
             TextField(
               key: const Key('category-name-field'),
               controller: _nameController,
-              autofocus: true,
+              autofocus: !_editing,
+              textCapitalization: TextCapitalization.sentences,
               decoration: const InputDecoration(labelText: 'Category name'),
             ),
             const SizedBox(height: 12),
@@ -484,7 +570,9 @@ class _CategoryDialogState extends State<_CategoryDialog> {
               items: CategoryKind.values
                   .map((kind) => DropdownMenuItem(value: kind, child: Text(kind.label)))
                   .toList(),
-              onChanged: (kind) => setState(() => _kind = kind ?? _kind),
+              onChanged: (kind) {
+                if (kind != null && kind != _kind) _changeSchedule(() => _kind = kind);
+              },
             ),
             if (recurring) ...[
               const SizedBox(height: 12),
@@ -494,20 +582,17 @@ class _CategoryDialogState extends State<_CategoryDialog> {
                 items: CategoryFrequency.values
                     .map((frequency) => DropdownMenuItem(value: frequency, child: Text(frequency.label)))
                     .toList(),
-                onChanged: (frequency) => setState(() {
-                  _frequency = frequency ?? _frequency;
-                  _startMode = _StartMode.calendar;
-                }),
+                onChanged: (frequency) {
+                  if (frequency == null || frequency == _frequency) return;
+                  _changeSchedule(() {
+                    _frequency = frequency;
+                    _startMode = _StartMode.calendar;
+                  });
+                },
               ),
             ],
             ..._startOptions(),
-            if (anchor != null) ...[
-              const SizedBox(height: 8),
-              Text(
-                'Current period starts ${_longDate(anchor)}.',
-                style: const TextStyle(fontSize: 12, color: AppColors.inkFade),
-              ),
-            ],
+            ..._scheduleNotes(anchor),
             const SizedBox(height: 12),
             TextField(
               key: const Key('category-amount-field'),
@@ -516,11 +601,10 @@ class _CategoryDialogState extends State<_CategoryDialog> {
               decoration: InputDecoration(labelText: _kind.targetLabel, prefixText: '\$'),
             ),
             const SizedBox(height: 8),
-            Text(
+            HelperText(
               recurring
                   ? 'Expenses in this category count against the limit.'
                   : 'Amounts you add count toward the savings goal.',
-              style: const TextStyle(fontSize: 12, color: AppColors.inkFade),
             ),
             if (_error != null) ...[
               const SizedBox(height: 8),
@@ -539,36 +623,81 @@ class _CategoryDialogState extends State<_CategoryDialog> {
               setState(() => _error = 'Enter a name and an amount greater than zero.');
               return;
             }
+            final existing = widget.existing;
             Navigator.of(context).pop(
               BudgetCategory(
-                id: newId(),
+                id: existing?.id ?? newId(),
                 name: name,
                 kind: _kind,
                 frequency: _frequency,
                 anchorDate: anchor,
                 target: amount,
+                expenses: existing?.expenses,
               ),
             );
           },
-          child: const Text('Add'),
+          child: Text(_editing ? 'Save' : 'Add'),
         ),
       ],
     );
   }
-} 
+}
 
-/// [merchants] are the store names already used on the budget, shown as tap-to-fill suggestions.
-Future<Expense?> showExpenseDialog(BuildContext context, {List<String> merchants = const []}) {
-  return showDialog<Expense>(
+/// What the expense dialog hands back: the expense, the category it belongs in,
+/// and whether the person chose Delete instead of Save.
+class ExpenseResult {
+  final Expense expense;
+  final String? categoryId;
+  final bool delete;
+
+  const ExpenseResult(this.expense, {this.categoryId, this.delete = false});
+}
+
+/// Add an expense. [merchants] are the store names already used on the budget, shown as tap-to-fill suggestions.
+Future<Expense?> showExpenseDialog(BuildContext context, {List<String> merchants = const []}) async {
+  final result = await showDialog<ExpenseResult>(
     context: context,
     builder: (_) => _ExpenseDialog(merchants: merchants),
+  );
+  return result?.expense;
+}
+
+/// Edit [existing], which is in [categoryId]. Picking another of [categories] moves it there.
+/// [canDelete] adds a Delete button; the result then has `delete: true`.
+Future<ExpenseResult?> showEditExpenseDialog(
+  BuildContext context, {
+  required Expense existing,
+  required String categoryId,
+  required List<BudgetCategory> categories,
+  List<String> merchants = const [],
+  bool canDelete = true,
+}) {
+  return showDialog<ExpenseResult>(
+    context: context,
+    builder: (_) => _ExpenseDialog(
+      merchants: merchants,
+      existing: existing,
+      categoryId: categoryId,
+      categories: categories,
+      canDelete: canDelete,
+    ),
   );
 }
 
 class _ExpenseDialog extends StatefulWidget {
   final List<String> merchants;
+  final Expense? existing;
+  final String? categoryId;
+  final List<BudgetCategory> categories;
+  final bool canDelete;
 
-  const _ExpenseDialog({required this.merchants});
+  const _ExpenseDialog({
+    required this.merchants,
+    this.existing,
+    this.categoryId,
+    this.categories = const [],
+    this.canDelete = false,
+  });
 
   @override
   State<_ExpenseDialog> createState() => _ExpenseDialogState();
@@ -578,11 +707,25 @@ class _ExpenseDialogState extends State<_ExpenseDialog> {
   static const _maxSuggestions = 5;
   static const _maxMerchantLength = 100; // matches merchants.name on the server
 
-  final _merchantController = TextEditingController();
-  final _labelController = TextEditingController();
-  final _amountController = TextEditingController();
-  DateTime _date = DateTime.now();
+  late final TextEditingController _merchantController;
+  late final TextEditingController _labelController;
+  late final TextEditingController _amountController;
+  late DateTime _date;
+  String? _categoryId;
   String? _error;
+
+  bool get _editing => widget.existing != null;
+
+  @override
+  void initState() {
+    super.initState();
+    final existing = widget.existing;
+    _merchantController = TextEditingController(text: existing?.merchant ?? '');
+    _labelController = TextEditingController(text: existing?.label ?? '');
+    _amountController = TextEditingController(text: existing == null ? '' : _plainAmount(existing.amount));
+    _date = existing?.date ?? DateTime.now();
+    _categoryId = widget.categoryId;
+  }
 
   @override
   void dispose() {
@@ -622,58 +765,108 @@ class _ExpenseDialogState extends State<_ExpenseDialog> {
     if (picked != null) setState(() => _date = picked);
   }
 
+  /// The category picker. Only shown when editing and the budget has somewhere else to move it.
+  List<Widget> _categoryField() {
+    if (!_editing || widget.categories.length < 2) return [];
+    var known = false;
+    for (final category in widget.categories) {
+      if (category.id == _categoryId) known = true;
+    }
+    if (!known) return [];
+    return [
+      const SizedBox(height: 12),
+      DropdownButtonFormField<String>(
+        key: const Key('expense-category-field'),
+        initialValue: _categoryId,
+        decoration: const InputDecoration(labelText: 'Category'),
+        items: [
+          for (final category in widget.categories)
+            DropdownMenuItem(
+              value: category.id,
+              child: Text(category.kind == CategoryKind.goal ? '${category.name} (goal)' : category.name),
+            ),
+        ],
+        onChanged: (id) => setState(() => _categoryId = id ?? _categoryId),
+      ),
+    ];
+  }
+
+  Future<void> _confirmDelete() async {
+    final confirmed = await showConfirmDialog(
+      context,
+      title: 'Delete expense',
+      message: 'Delete this ${money(widget.existing!.amount)} expense? This cannot be undone.',
+      confirmLabel: 'Delete',
+    );
+    if (!confirmed || !mounted) return;
+    Navigator.of(context).pop(ExpenseResult(widget.existing!, categoryId: _categoryId, delete: true));
+  }
+
   @override
   Widget build(BuildContext context) {
     final suggestions = _suggestions();
     return AlertDialog(
-      title: const Text('Add expense'),
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          TextField(
-            key: const Key('expense-merchant-field'),
-            controller: _merchantController,
-            autofocus: true,
-            textCapitalization: TextCapitalization.words,
-            decoration: const InputDecoration(labelText: 'Where was it from', hintText: 'Optional'),
-            onChanged: (_) => setState(() {}), // refresh the suggestions
-          ),
-          if (suggestions.isNotEmpty) ...[
-            const SizedBox(height: 6),
-            Wrap(
-              spacing: 6,
-              runSpacing: 4,
-              children: [
-                for (final name in suggestions)
-                  ActionChip(
-                    label: Text(name, style: const TextStyle(fontSize: 12)),
-                    visualDensity: VisualDensity.compact,
-                    onPressed: () => _useSuggestion(name),
-                  ),
-              ],
+      title: Text(_editing ? 'Edit expense' : 'Add expense'),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            TextField(
+              key: const Key('expense-merchant-field'),
+              controller: _merchantController,
+              autofocus: !_editing,
+              textCapitalization: TextCapitalization.words,
+              decoration: const InputDecoration(labelText: 'Where was it from', hintText: 'Optional'),
+              onChanged: (_) => setState(() {}), // refresh the suggestions
             ),
+            if (suggestions.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 6,
+                runSpacing: 4,
+                children: [
+                  for (final name in suggestions)
+                    ActionChip(
+                      label: Text(name, style: const TextStyle(fontSize: 12)),
+                      visualDensity: VisualDensity.compact,
+                      onPressed: () => _useSuggestion(name),
+                    ),
+                ],
+              ),
+            ],
+            const SizedBox(height: 12),
+            TextField(
+              key: const Key('expense-label-field'),
+              controller: _labelController,
+              textCapitalization: TextCapitalization.sentences,
+              decoration: const InputDecoration(labelText: 'What was it'),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              key: const Key('expense-amount-field'),
+              controller: _amountController,
+              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              decoration: const InputDecoration(labelText: 'Amount', prefixText: '\$'),
+            ),
+            const SizedBox(height: 12),
+            DateField(label: 'Date', date: _date, onTap: _pickDate),
+            ..._categoryField(),
+            if (_error != null) ...[
+              const SizedBox(height: 8),
+              Text(_error!, style: const TextStyle(color: AppColors.rust, fontSize: 12)),
+            ],
           ],
-          const SizedBox(height: 12),
-          TextField(
-            key: const Key('expense-label-field'),
-            controller: _labelController,
-            decoration: const InputDecoration(labelText: 'What was it'),
-          ),
-          const SizedBox(height: 12),
-          TextField(
-            key: const Key('expense-amount-field'),
-            controller: _amountController,
-            keyboardType: const TextInputType.numberWithOptions(decimal: true),
-            decoration: const InputDecoration(labelText: 'Amount', prefixText: '\$'),
-          ),
-          const SizedBox(height: 8),
-          TextButton(onPressed: _pickDate, child: Text(dateShort(_date))),
-          if (_error != null)
-            Text(_error!, style: const TextStyle(color: AppColors.rust, fontSize: 12)),
-        ],
+        ),
       ),
       actions: [
+        if (_editing && widget.canDelete)
+          TextButton(
+            key: const Key('expense-delete'),
+            style: TextButton.styleFrom(foregroundColor: AppColors.rust),
+            onPressed: _confirmDelete,
+            child: const Text('Delete'),
+          ),
         TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Cancel')),
         FilledButton(
           onPressed: () {
@@ -689,20 +882,48 @@ class _ExpenseDialogState extends State<_ExpenseDialog> {
               return;
             }
             Navigator.of(context).pop(
-              Expense(
-                id: newId(),
-                label: label,
-                amount: amount,
-                date: _date,
-                merchant: merchantKey(merchantName).isEmpty ? null : merchantName, // blank or only symbols = no store
+              ExpenseResult(
+                Expense(
+                  id: widget.existing?.id ?? newId(),
+                  label: label,
+                  amount: amount,
+                  date: _date,
+                  merchant: merchantKey(merchantName).isEmpty ? null : merchantName, // blank or only symbols = no store
+                ),
+                categoryId: _categoryId,
               ),
             );
           },
-          child: const Text('Add'),
+          child: Text(_editing ? 'Save' : 'Add'),
         ),
       ],
     );
   }
+}
+
+/// A yes/no question with a red confirm button. Answers false when dismissed.
+Future<bool> showConfirmDialog(
+  BuildContext context, {
+  required String title,
+  required String message,
+  String confirmLabel = 'Delete',
+}) async {
+  final confirmed = await showDialog<bool>(
+    context: context,
+    builder: (context) => AlertDialog(
+      title: Text(title),
+      content: Text(message),
+      actions: [
+        TextButton(onPressed: () => Navigator.of(context).pop(false), child: const Text('Cancel')),
+        FilledButton(
+          style: FilledButton.styleFrom(backgroundColor: AppColors.rust, foregroundColor: Colors.white),
+          onPressed: () => Navigator.of(context).pop(true),
+          child: Text(confirmLabel),
+        ),
+      ],
+    ),
+  );
+  return confirmed == true;
 }
 
 Future<IncomeSource?> showIncomeDialog(
@@ -787,19 +1008,14 @@ class _IncomeDialogState extends State<_IncomeDialog> {
   List<Widget> _scheduleFields() {
     return [
       const SizedBox(height: 12),
-      Text(
-        _isSemimonthly ? 'First payday' : 'Payday',
-        style: const TextStyle(fontSize: 12, color: AppColors.inkFade),
-      ),
-      TextButton(
+      DateField(
         key: const Key('income-payday-button'),
-        onPressed: _pickAnchorDate,
-        child: Text(_longDate(_anchorDate)),
+        label: _isSemimonthly ? 'First payday' : 'Payday',
+        date: _anchorDate,
+        onTap: _pickAnchorDate,
       ),
-      const Text(
-        'Pick your most recent payday, or your first one if it has not happened yet.',
-        style: TextStyle(fontSize: 12, color: AppColors.inkFade),
-      ),
+      const SizedBox(height: 4),
+      const HelperText('Pick your most recent payday, or your first one if it has not happened yet.'),
       if (_isSemimonthly) ...[
         const SizedBox(height: 12),
         DropdownButtonFormField<int>(
@@ -1004,8 +1220,11 @@ class _LogIncomeDialogState extends State<_LogIncomeDialog> {
             keyboardType: const TextInputType.numberWithOptions(decimal: true),
             decoration: const InputDecoration(labelText: 'Amount', prefixText: '\$'),
           ),
-          TextButton(
-            onPressed: () async {
+          const SizedBox(height: 12),
+          DateField(
+            label: 'Date',
+            date: _date,
+            onTap: () async {
               final picked = await showDatePicker(
                 context: context,
                 initialDate: _date,
@@ -1014,10 +1233,11 @@ class _LogIncomeDialogState extends State<_LogIncomeDialog> {
               );
               if (picked != null) setState(() => _date = picked);
             },
-            child: Text(dateShort(_date)),
           ),
-          if (_error != null)
+          if (_error != null) ...[
+            const SizedBox(height: 8),
             Text(_error!, style: const TextStyle(color: AppColors.rust, fontSize: 12)),
+          ],
         ],
       ),
       actions: [
@@ -1038,4 +1258,31 @@ class _LogIncomeDialogState extends State<_LogIncomeDialog> {
       ],
     );
   }
+}
+
+/// Opens the edit dialog for [expense] (in [categoryId] on [budget]) and saves or deletes it.
+/// Shared by every screen that lists expenses.
+Future<void> editExpense(
+  BuildContext context, {
+  required Ledger ledger,
+  required Budget budget,
+  required String categoryId,
+  required Expense expense,
+}) async {
+  final merchants = await ledger.loadMerchants(budget.id); // suggestions for "Where was it from"
+  if (!context.mounted) return; // the screen closed while the list loaded
+  final result = await showEditExpenseDialog(
+    context,
+    existing: expense,
+    categoryId: categoryId,
+    categories: budget.categories,
+    merchants: merchants,
+    canDelete: ledger.canEdit(budget),
+  );
+  if (result == null) return;
+  if (result.delete) {
+    ledger.removeExpense(budget.id, categoryId, expense.id);
+    return;
+  }
+  ledger.updateExpense(budget.id, categoryId, result.categoryId ?? categoryId, result.expense);
 }
