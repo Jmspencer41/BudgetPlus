@@ -31,7 +31,7 @@ class _BudgetAppState extends State<BudgetApp> {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'Budget Buddy',
+      title: 'Budget+',
       debugShowCheckedModeBanner: false,
       theme: buildTheme(),
       home: HomeShell(ledger: _ledger),

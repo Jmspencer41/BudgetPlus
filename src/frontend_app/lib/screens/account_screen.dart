@@ -94,7 +94,7 @@ class _AccountScreenState extends State<AccountScreen> {
                     ? 'Sign in to the account on your home server. Need an account? Ask the person who runs the server.'
                     : (_hasAccount
                         ? 'Sign in to the account saved on this device.'
-                        : 'Budget Buddy keeps your budgets on this device. Create an account to start.'),
+                        : 'Budget+ keeps your budgets on this device. Create an account to start.'),
                 style: const TextStyle(color: AppColors.inkFade),
               ),
               const SizedBox(height: 24),

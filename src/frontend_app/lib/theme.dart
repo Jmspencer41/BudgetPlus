@@ -1094,7 +1094,7 @@ class BrandMark extends StatelessWidget {
         ),
         const SizedBox(width: Space.m),
         const Text(
-          'Budget Buddy',
+          'Budget+',
           style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700, letterSpacing: -0.4, color: AppColors.ink),
         ),
       ],

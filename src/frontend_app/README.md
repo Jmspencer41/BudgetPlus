@@ -1,4 +1,4 @@
-# Budget Buddy
+# Budget+
 
 Flutter client for the self-hosted budget app. One codebase targets web, Android, iOS, and desktop.
 
