@@ -8,6 +8,13 @@ If you want to help develop the project, see [DEVELOPMENT.md](DEVELOPMENT.md).
 
 > **Name note:** the final name is still being decided. You may see "Budget Buddy" in the app itself.
 
+
+## Why Budget+?
+
+**There will never be a way to connect this to your bank accounts or credit cards.** Along with privacy and sharing a budget with the people you choose, the point of this app is to help you be responsible with your money. Let's be honest, when a budgeting tool automatically categorizes and tracks your spending, it's just as easy to run up your expenses and lose track of what's going on. Here you log your income and expenses yourself, because knowing where your money comes from and where it goes matters.
+
+Suggestions for features and improvements are always welcome, just [open an issue](https://github.com/Jmspencer41/budget-app/issues).
+
 ## Features
 
 * Shared budgets with roles: owner, editor, or viewer
