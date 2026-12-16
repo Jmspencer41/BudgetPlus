@@ -37,6 +37,7 @@ jobs:
           images: ghcr.io/jmspencer41/budget-app   # GHCR names must be lowercase
           tags: |
             type=semver,pattern={{version}}
+            type=raw,value=latest                  # every release also moves the "latest" tag
           flavor: |
             latest=false
       - uses: docker/build-push-action@v6
