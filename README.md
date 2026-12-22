@@ -2,11 +2,11 @@
 
 An open source, self hosted budgeting app for households. Run it on your own server, keep your financial data at home, and share budgets with the people you live with.
 
-**Current release:** [v1.0.0-beta.2](https://github.com/Jmspencer41/budget-app/releases/tag/v1.0.0-beta.2) (beta)
+**Current version:** v1.0.0-beta.3.1 (beta). Prebuilt images for every version are on the [GitHub Container Registry](https://github.com/Jmspencer41/budget-app/pkgs/container/budget-app), and tags are listed on the [tags page](https://github.com/Jmspencer41/budget-app/tags).
 
 If you want to help develop the project, see [DEVELOPMENT.md](DEVELOPMENT.md).
 
-> **Name note:** the final name is still being decided. You may see "Budget Buddy" in the app itself.
+> **Name note:** the final name is still being decided, so "Budget+" may change.
 
 
 ## Why Budget+?
@@ -18,11 +18,12 @@ Suggestions for features and improvements are always welcome, just [open an issu
 ## Features
 
 * Shared budgets with roles: owner, editor, or viewer
-* Categories as either a recurring spending limit (daily to yearly) or a savings goal, with past periods you can look back at
-* Log expenses or contributions against a category, with where they were from (stores are remembered per budget, ignoring case, spaces, and punctuation)
+* Categories as either a recurring spending limit (daily to yearly) or a savings goal, with past periods you can look back at. Edit a category's name, amount, or schedule at any time
+* Log expenses or contributions against a category, with where they were from (stores are remembered per budget, ignoring case, spaces, and punctuation). Edit an expense, move it to another category, or delete it
 * Paychecks on a schedule (weekly, every two weeks, twice a month, monthly) or side income you log by hand
 * "This month" overview: income so far, spending, and what is left
-* Sign in with a token; an admin account creates everyone else's account
+* An admin account (the first one created) makes everyone else's account; there is no public signup
+* Works in a browser on any device, with a dark, mobile friendly layout
 * One container serves both the web app and the API, with Postgres alongside it
 
 ## Contents
@@ -67,24 +68,24 @@ The app is published as a Docker image on GitHub Container Registry: `ghcr.io/jm
 ```bash
 mkdir budget-app && cd budget-app
 curl -L -o docker-compose.yml \
-  https://github.com/Jmspencer41/budget-app/releases/download/v1.0.0-beta.2/docker-compose.release.yml
+  https://raw.githubusercontent.com/Jmspencer41/budget-app/main/docker-compose.release.yml
 ```
 
-This downloads the release's compose file and saves it as `docker-compose.yml`. Next, create `.env` as shown in [Configure](#configure), then [start it](#start-it-and-create-the-admin-account). With the prebuilt image, leave `--build` off the commands:
+This downloads the compose file and saves it as `docker-compose.yml`. It uses the `latest` image, which is the newest release. To stay on one version, edit the `image:` line, for example `ghcr.io/jmspencer41/budget-app:1.0.0-beta.3.1`. Next, create `.env` as shown in [Configure](#configure), then [start it](#start-it-and-create-the-admin-account). With the prebuilt image, leave `--build` off the commands:
 
 ```bash
 docker compose pull      # download the images
 docker compose up -d     # start both containers
 ```
 
-Every release is listed on the [releases page](https://github.com/Jmspencer41/budget-app/releases).
+Image versions are listed on the [package page](https://github.com/Jmspencer41/budget-app/pkgs/container/budget-app), and release notes (when there are any) on the [releases page](https://github.com/Jmspencer41/budget-app/releases).
 
 ### Option 2: Build from source
 
 ```bash
 git clone https://github.com/Jmspencer41/budget-app.git
 cd budget-app
-git checkout v1.0.0-beta.2          # optional: build this release instead of the latest code
+git checkout v1.0.0-beta.3.1        # optional: build this version instead of the latest code
 ```
 
 The first build takes several minutes because it compiles both the Flutter web app and the Java API. Later builds are quick. When building from source, use `docker compose up -d --build`.
@@ -152,10 +153,10 @@ Use a strong password. This account controls who can get in.
 ## Add the people in your household
 
 1. Sign in as the admin.
-2. On the **Overview** tab, tap the **gear icon** next to "Sign out" to open **Settings**.
+2. On the **Overview** tab, tap your **initials** in the top corner and choose **Settings** (only the admin sees it).
 3. Under **Add an account**, enter their name, email, and a starting password, then tap **Add account**.
 4. Give them the email and password. They sign in at the same address.
-5. To share a budget, open it on the **Budgets** tab and add them under **People** by email, as an **Editor** (can add and delete) or a **Viewer** (read only).
+5. To share a budget, open it on the **Budgets** tab and add them under **People** by email, as an **Editor** (can add, edit, and delete categories, expenses, and income) or a **Viewer** (read only). Only the budget's owner can add or remove people and rename or delete the budget.
 
 People cannot change their own password in the app yet; see [Admin tasks](#admin-tasks).
 
@@ -231,8 +232,8 @@ Back up first (see [Back up and restore](#back-up-and-restore)). Database change
 
 ### Prebuilt image (Option 1)
 
-1. Check the [releases page](https://github.com/Jmspencer41/budget-app/releases) for the new version and its notes.
-2. In `docker-compose.yml`, change the version on the `image:` line, for example `ghcr.io/jmspencer41/budget-app:1.0.0-beta.2`. Or download the new release's compose file over the old one (your `.env` is not touched).
+1. Check the [tags page](https://github.com/Jmspencer41/budget-app/tags) (or [releases page](https://github.com/Jmspencer41/budget-app/releases)) for the new version.
+2. If your `docker-compose.yml` uses `:latest`, skip this step. If it pins a version, change it on the `image:` line, for example `ghcr.io/jmspencer41/budget-app:1.0.0-beta.3.1`. Or download the compose file again over the old one (your `.env` is not touched).
 3. Pull and restart:
 
 ```bash
@@ -324,7 +325,7 @@ docker compose down -v     # stop and DELETE all data, including every account
 | Problem | Fix |
 | --- | --- |
 | `Set JWT_SECRET in .env` | `.env` has no `JWT_SECRET`, or it is glued onto another line. Check with `grep -n JWT .env`. |
-| `docker compose pull` says `unauthorized` or `denied` | Check the image name is all lowercase (`ghcr.io/jmspencer41/budget-app`) and the version tag exists on the [releases page](https://github.com/Jmspencer41/budget-app/releases). |
+| `docker compose pull` says `unauthorized` or `denied` | Check the image name is all lowercase (`ghcr.io/jmspencer41/budget-app`) and the version tag exists on the [package page](https://github.com/Jmspencer41/budget-app/pkgs/container/budget-app) (tags there have no leading `v`). |
 | `docker compose ps` shows `budget-api` restarting | Read the reason with `docker compose logs --tail=60 api`. |
 | The page does not load right after starting | The app takes a few seconds to start. Wait for `Started BudgetApplication` in the log. |
 | Other devices cannot load the page | Use the server's LAN IP, not `localhost`. Check the server's firewall allows port 8080 from your network. |
@@ -355,9 +356,12 @@ This is a beta. Expect rough edges, and back up before every update.
 * No password change or reset in the app yet; the admin resets passwords from the server.
 * Only the admin can add accounts, and accounts cannot be removed from the app yet.
 * Sign in lasts 7 days, and a single session cannot be signed out remotely (changing `JWT_SECRET` signs out everyone).
-* Categories cannot be edited after they are created, and most items can only be created or deleted, not edited.
+* Editing a category changes how its **past periods** are shown: history always uses the category's current limit and schedule.
+* Categories, expenses, paychecks, and budget names can be edited, but members and side-income payments can only be added or removed. A member's role cannot be changed.
+* Editors can change or delete anyone's expenses and income on a budget they edit, not only their own.
 * Scheduled paychecks are calculated from the schedule; every paycheck is assumed to be the same amount.
-* Every delete button shows for every role; viewers get an error message when they press one.
+* Some screens still show buttons a viewer is not allowed to use; the server refuses the action with an error message.
+* A budget's owner cannot be changed, and nobody can leave a budget.
 * Android and iOS builds are not published yet.
 
 ---
@@ -368,10 +372,12 @@ See [DEVELOPMENT.md](DEVELOPMENT.md) for how to build, run, and test the project
 
 ### Releasing a new version (maintainers)
 
-1. Update `<version>` in `pom.xml` and the `image:` tag in `docker-compose.release.yml`.
-2. Merge to `main`, then tag and push: `git tag -a v1.0.0-beta.2 -m "Beta 2" && git push origin v1.0.0-beta.2`.
-3. The **Release image** workflow runs the tests and publishes `ghcr.io/jmspencer41/budget-app:<version>`.
-4. Create a GitHub Release from the tag and attach `docker-compose.release.yml` and `.env.example`.
+1. Run `mvn test` and the Dart tests (`flutter test`, see [DEVELOPMENT.md](DEVELOPMENT.md#test)). Update `<version>` in `pom.xml`. `docker-compose.release.yml` uses `:latest`, so it needs no edit.
+2. Merge to `main`, then tag and push, for example: `git tag -a v1.0.0-beta.4 -m "Beta 4" && git push origin v1.0.0-beta.4`.
+3. The **Release image** workflow runs the Java tests and publishes `ghcr.io/jmspencer41/budget-app:<version>` (the tag without the `v`) and moves `latest` to it. Every tag moves `latest`, including betas.
+4. Optionally create a GitHub Release from the tag with notes, and attach `docker-compose.release.yml` and `.env.example`.
+
+Documentation-only changes (README, CONTEXT, DEVELOPMENT) do not need a release: merge them to `main` and no new image is built.
 
 ## License
 
