@@ -28,6 +28,9 @@ class Ledger extends ChangeNotifier {
 
   bool get _remote => apiBaseUrl.isNotEmpty;
 
+  /// Temporary categories need the server (it works out whether one is running today). Local only mode leaves them out.
+  bool get supportsTemporaryCategories => _remote;
+
   String get ownerLabel => account?.firstName.isNotEmpty == true ? account!.firstName : ownerName;
 
   Future<void> _tail = Future<void>.value();
@@ -266,6 +269,8 @@ class Ledger extends ChangeNotifier {
             kind: category.kind,
             frequency: category.frequency,
             anchorDate: category.anchorDate,
+            endDate: category.endDate,
+            repeatsYearly: category.repeatsYearly,
             target: category.target,
           ));
       return;
@@ -285,6 +290,8 @@ class Ledger extends ChangeNotifier {
             kind: updated.kind,
             frequency: updated.frequency,
             anchorDate: updated.anchorDate,
+            endDate: updated.endDate,
+            repeatsYearly: updated.repeatsYearly,
             target: updated.target,
           ));
       return;
@@ -296,6 +303,8 @@ class Ledger extends ChangeNotifier {
       ..kind = updated.kind
       ..frequency = updated.frequency
       ..anchorDate = updated.anchorDate
+      ..endDate = updated.endDate
+      ..repeatsYearly = updated.repeatsYearly
       ..target = updated.target;
     _touch();
   }

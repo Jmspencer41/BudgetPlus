@@ -17,17 +17,20 @@ public record CategoryResponse(
 		LocalDateTime createdAt,
 		LocalDate anchorDate,
 		LocalDate periodStart, 
-		LocalDate periodEnd
+		LocalDate periodEnd, // null for goals, and for a temporary category with no end date
+		LocalDate endDate, // temporary only: the saved last day of the window
+		boolean repeatsYearly,
+		CategoryStatus status // ACTIVE for recurring categories and goals
 		
 ) {
 	
-	public static CategoryResponse fromEntity(Category category, CategoryPeriod currentPeriod) {
+	public static CategoryResponse fromEntity(Category category, CategoryWindow window) {
 		
 		LocalDate periodStart = null; 
 		LocalDate periodEnd = null;
-		if (currentPeriod != null) { 
-			periodStart = currentPeriod.start();
-			periodEnd = currentPeriod.end();
+		if (window.period() != null) { 
+			periodStart = window.period().start();
+			periodEnd = window.period().end();
 		}
 		
 		return new CategoryResponse(
@@ -40,7 +43,10 @@ public record CategoryResponse(
 				category.getCreatedAt(),
 				category.getAnchorDate(),
 				periodStart, 
-				periodEnd
+				periodEnd,
+				category.getEndDate(),
+				category.isRepeatsYearly(),
+				window.status()
 		);
 	
 	}

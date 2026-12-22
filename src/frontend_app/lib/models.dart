@@ -24,12 +24,33 @@ extension IncomeKindLabel on IncomeKind {
   String get label => isAutomatic ? 'Automatic' : 'Manual';
 }
 
-enum CategoryKind { recurring, goal }
+/// A recurring limit resets on a schedule. A goal is savings with no dates. A temporary category
+/// is one limit for a window of dates (a Christmas fund, a one-off purchase), once or every year.
+enum CategoryKind { recurring, goal, temporary }
 
 extension CategoryKindLabel on CategoryKind {
-  String get label => this == CategoryKind.recurring ? 'Recurring limit' : 'Savings goal';
+  String get label {
+    switch (this) {
+      case CategoryKind.recurring:
+        return 'Recurring limit';
+      case CategoryKind.goal:
+        return 'Savings goal';
+      case CategoryKind.temporary:
+        return 'Temporary';
+    }
+  }
 
-  String get targetLabel => this == CategoryKind.recurring ? 'Limit' : 'Goal amount';
+  String get targetLabel => this == CategoryKind.goal ? 'Goal amount' : 'Limit';
+}
+
+/// Whether a category is running today. Only temporary categories are ever upcoming or ended.
+enum CategoryStatus { active, upcoming, ended }
+
+/// [date] moved [years] years forward, with Feb 29 becoming Feb 28 in other years (the same as the server).
+DateTime addYears(DateTime date, int years) {
+  final year = date.year + years;
+  final lastDay = DateTime(year, date.month + 1, 0).day;
+  return DateTime(year, date.month, date.day > lastDay ? lastDay : date.day);
 }
 
 enum CategoryFrequency { daily, weekly, biweekly, monthly, quarterly, semiannually, yearly }
@@ -307,6 +328,13 @@ class BudgetCategory {
   double target;
   final List<Expense> expenses;
 
+  /// Temporary only: the last day of the window (null = no end yet), and whether it comes back every year.
+  DateTime? endDate;
+  bool repeatsYearly;
+
+  /// Worked out by the server from today's date. Recurring categories and goals are always active.
+  CategoryStatus status;
+
   BudgetCategory({
     required this.id,
     required this.name,
@@ -316,23 +344,68 @@ class BudgetCategory {
     this.periodStart,
     this.periodEnd,
     required this.target,
+    this.endDate,
+    this.repeatsYearly = false,
+    this.status = CategoryStatus.active,
     List<Expense>? expenses,
   }) : expenses = expenses ?? [];
 
+  bool get isTemporary => kind == CategoryKind.temporary;
+
+  bool get isActive => status == CategoryStatus.active;
+
   /// True when the server gave us the current period. False for goals and device-only mode.
-  bool get hasPeriod => kind == CategoryKind.recurring && periodStart != null && periodEnd != null;
+  /// A temporary category with no end date has a start but no end.
+  bool get hasPeriod {
+    if (periodStart == null) return false;
+    if (kind == CategoryKind.recurring) return periodEnd != null;
+    return isTemporary;
+  }
+
+  /// True when there is a list of past periods to show: every recurring category, and temporary ones that repeat.
+  bool get hasHistory => hasPeriod && (kind == CategoryKind.recurring || (isTemporary && repeatsYearly));
 
   /// Expenses inside the current period, or all expenses when there is no period.
   List<Expense> get periodExpenses {
     if (!hasPeriod) return expenses;
     final start = _dateOnly(periodStart!);
-    final end = _dateOnly(periodEnd!);
+    final end = periodEnd == null ? null : _dateOnly(periodEnd!);
     final result = <Expense>[];
     for (final expense in expenses) {
       final day = _dateOnly(expense.date);
-      if (!day.isBefore(start) && !day.isAfter(end)) result.add(expense);
+      if (!day.isBefore(start) && (end == null || !day.isAfter(end))) result.add(expense);
     }
     return result;
+  }
+
+  /// Whether a limit's spending adds up toward budget totals: recurring limits, and temporary ones only while running.
+  bool get countsTowardLimits => kind == CategoryKind.recurring || (isTemporary && isActive);
+
+  /// Whether an expense dated [date] would count in this category. Only temporary categories can say no:
+  /// the date has to fall inside the window, or inside one of the yearly windows if it repeats.
+  bool windowContains(DateTime date) {
+    if (!isTemporary || anchorDate == null) return true;
+    final day = _dateOnly(date);
+    final start = _dateOnly(anchorDate!);
+    final end = endDate == null ? null : _dateOnly(endDate!);
+    if (!repeatsYearly || end == null) {
+      return !day.isBefore(start) && (end == null || !day.isAfter(end));
+    }
+    final years = day.year - start.year;
+    for (var n = years - 1; n <= years + 1; n++) {
+      if (n < 0) continue;
+      final windowStart = addYears(start, n);
+      final windowEnd = addYears(end, n);
+      if (!day.isBefore(windowStart) && !day.isAfter(windowEnd)) return true;
+    }
+    return false;
+  }
+
+  /// The day to pre-fill when adding an expense: today while running, otherwise the closest day inside the dates.
+  DateTime suggestedExpenseDate(DateTime today) {
+    if (status == CategoryStatus.upcoming && periodStart != null) return _dateOnly(periodStart!);
+    if (status == CategoryStatus.ended && periodEnd != null) return _dateOnly(periodEnd!);
+    return today;
   }
 
   double get current {
@@ -345,20 +418,58 @@ class BudgetCategory {
 
   double get remaining => target - current;
 
-  bool get isOver => kind == CategoryKind.recurring && current > target;
+  bool get isOver => kind != CategoryKind.goal && current > target;
+
+  /// A temporary category that has used up exactly its limit (over is [isOver]).
+  bool get limitReached => isTemporary && !isOver && target > 0 && (current * 100).round() >= (target * 100).round();
 
   double get fraction => target == 0 ? 0 : (current / target).clamp(0, 1.4).toDouble();
 
-  /// "Nov 1 to Nov 30", or null when there is no period.
+  /// "Nov 1 to Nov 30", or null when there is no period. A temporary category with no end says "Since Nov 1".
   String? get periodLabel {
     if (!hasPeriod) return null;
     final start = periodStart!;
+    if (periodEnd == null) {
+      return start.year == DateTime.now().year ? 'Since ${dateShort(start)}' : 'Since ${dateShort(start)}, ${start.year}';
+    }
     final end = periodEnd!;
     if (start.year != end.year) {
       return '${dateShort(start)}, ${start.year} to ${dateShort(end)}, ${end.year}';
     }
     if (_dateOnly(start) == _dateOnly(end)) return dateShort(start);
     return '${dateShort(start)} to ${dateShort(end)}';
+  }
+
+  /// A short line for lists: how often it resets, or the dates it runs.
+  String get scheduleLabel {
+    switch (kind) {
+      case CategoryKind.goal:
+        return 'Savings goal';
+      case CategoryKind.recurring:
+        return [frequency.label, ?periodLabel].join(' · ');
+      case CategoryKind.temporary:
+        return [
+          'Temporary',
+          ?periodLabel,
+          if (repeatsYearly) 'repeats yearly',
+        ].join(' · ');
+    }
+  }
+
+  /// "Starts Oct 1" or "Ended Dec 31" for a temporary category that is not running, otherwise null.
+  String? get statusNote {
+    if (status == CategoryStatus.upcoming && periodStart != null) return 'Starts ${dateShort(periodStart!)}';
+    if (status == CategoryStatus.ended && periodEnd != null) return 'Ended ${dateShort(periodEnd!)}';
+    return null;
+  }
+
+  /// The dates an expense has to fall in, for the "outside the dates" warning.
+  String get windowLabel {
+    final start = anchorDate ?? periodStart;
+    if (start == null) return '';
+    if (endDate == null) return 'from ${dateShort(start)}, ${start.year}';
+    if (repeatsYearly) return '${dateShort(start)} to ${dateShort(endDate!)} each year';
+    return periodRange(start, endDate!);
   }
 
   Map<String, dynamic> toJson() => {
@@ -369,6 +480,9 @@ class BudgetCategory {
         'anchorDate': anchorDate?.toIso8601String(),
         'periodStart': periodStart?.toIso8601String(),
         'periodEnd': periodEnd?.toIso8601String(),
+        'endDate': endDate?.toIso8601String(),
+        'repeatsYearly': repeatsYearly,
+        'status': status.name,
         'target': target,
         'expenses': expenses.map((expense) => expense.toJson()).toList(),
       };
@@ -383,6 +497,9 @@ class BudgetCategory {
       periodStart: DateTime.tryParse(json['periodStart'] as String? ?? ''),
       periodEnd: DateTime.tryParse(json['periodEnd'] as String? ?? ''),
       target: (json['target'] as num?)?.toDouble() ?? 0,
+      endDate: DateTime.tryParse(json['endDate'] as String? ?? ''),
+      repeatsYearly: json['repeatsYearly'] == true,
+      status: CategoryStatus.values.asNameMap()[json['status']] ?? CategoryStatus.active,
       expenses: _mapList(json['expenses'], Expense.fromJson),
     );
   }
@@ -404,17 +521,18 @@ class Budget {
   });
 
   double get totalLimit => categories
-      .where((category) => category.kind == CategoryKind.recurring)
+      .where((category) => category.countsTowardLimits)
       .fold(0, (sum, category) => sum + category.target);
 
   double get totalSpent => categories
-      .where((category) => category.kind == CategoryKind.recurring)
+      .where((category) => category.countsTowardLimits)
       .fold(0, (sum, category) => sum + category.current);
 
+  /// Everything spent in [month] by any limit, running or not. Savings goals are not spending.
   double spentDuring(DateTime month) {
     var sum = 0.0;
     for (final category in categories) {
-      if (category.kind != CategoryKind.recurring) continue;
+      if (category.kind == CategoryKind.goal) continue;
       for (final expense in category.expenses) {
         if (sameMonth(expense.date, month)) sum += expense.amount;
       }

@@ -47,7 +47,7 @@ When the full stack runs in Docker, `http://localhost:8080` serves both the web 
 * **Plain `for` loops** instead of Streams.
 * **Money is `long` cents.** Primary keys are UUIDs. Enums are stored as strings.
 * **Derived values** (budget total, category remaining, history, paydays) are calculated on request, never stored.
-* **Never edit a migration that has already run.** V1 to V8 are frozen because real servers run them. Add a new one. The next is `V9__description.sql`.
+* **Never edit a migration that has already run.** V1 to V9 are frozen because real servers run them. Add a new one. The next is `V10__description.sql`.
 * Keep dependencies minimal. End users should only ever need `docker compose up`.
 * Run `mvn test` before every commit. The Docker build skips tests (`-DskipTests`), so a broken test does not stop an image from building (the release workflow does run them).
 
@@ -331,7 +331,7 @@ docker run --rm -v "$PWD/src/frontend_app":/src:ro,z ghcr.io/cirruslabs/flutter:
   sh -c "cp -r /src /app && cd /app && flutter pub get && flutter test"
 ```
 
-Current coverage: five Java test classes (`UserServiceTest`, `BudgetMemberServiceTest`, `CategoryPeriodTest`, `IncomeSourcePayDatesTest`, `MerchantServiceTest`) and three Dart test files (`widget_test`, `pay_dates_test`, `account_session_test`). Testcontainers is in the pom but unused. Nothing yet covers the controllers, the security filters, the update endpoints for categories and transactions, or database behavior. Tests here are very welcome.
+Current coverage: eight Java test classes (`UserServiceTest`, `BudgetMemberServiceTest`, `CategoryPeriodTest`, `TemporaryCategoryTest`, `TemporaryCategoryServiceTest`, `BudgetServiceTotalsTest`, `IncomeSourcePayDatesTest`, `MerchantServiceTest`, 61 tests) and five Dart test files (`widget_test`, `pay_dates_test`, `account_session_test`, `temporary_category_test`, `temporary_screens_test`, 38 tests). Testcontainers is in the pom but unused. Nothing yet covers the controllers, the security filters, the update endpoint for transactions, or database behavior. Tests here are very welcome.
 
 Quick API smoke test (every route except setup and login needs a token):
 
@@ -372,7 +372,7 @@ Press `q` to leave the pager and `\q` to exit.
 
 ### Add a database change
 
-1. Create `src/main/resources/db/migration/V9__what_it_does.sql` (two underscores).
+1. Create `src/main/resources/db/migration/V10__what_it_does.sql` (two underscores).
 2. Update the Entity to match, since Hibernate validates the schema on startup and the app refuses to start on a mismatch.
 3. Rebuild: `docker compose up -d --build`.
 
@@ -416,7 +416,7 @@ The complete, current lists are in [CONTEXT.md](CONTEXT.md) sections 14 (known l
 
 **Backend**
 
-* Editing a category rewrites its past periods: history uses the category's current limit and schedule for every period. Fixing it needs stored limit versions (a V9 migration).
+* Editing a category rewrites its past periods: history uses the category's current limit and schedule for every period. Fixing it needs stored limit versions (a V10 migration).
 * Editors can change or delete anyone's expenses and income (decision pending).
 * No way to change a member's role, transfer ownership, leave a budget, change a password, or delete a user or account. The admin resets passwords from the server.
 * `GET /api/users/by-email` lets any signed in user look up any email.

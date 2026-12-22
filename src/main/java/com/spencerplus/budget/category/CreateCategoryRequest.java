@@ -16,5 +16,7 @@ public record CreateCategoryRequest(
     @NotNull CategoryType categoryType,
     Frequency frequency,
     @Positive long amountCents,
-    LocalDate anchorDate
+    LocalDate anchorDate,
+    LocalDate endDate, // temporary only: last day of the window, null for no end
+    boolean repeatsYearly // temporary only; a missing field means false
 ) {}

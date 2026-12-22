@@ -7,6 +7,38 @@ import '../models.dart';
 import '../theme.dart';
 import 'category_history_screen.dart';
 import 'income_screen.dart';
+import 'inactive_categories_screen.dart';
+
+/// One category in a list: icon, name, its schedule or dates, and spent of limit. A category that is not
+/// running (temporary and upcoming or ended) is dimmed.
+Widget categoryListRow(BudgetCategory category, {required VoidCallback onTap}) {
+  final isGoal = category.kind == CategoryKind.goal;
+  final Color color;
+  if (!category.isActive) {
+    color = AppColors.inkFade;
+  } else if (isGoal) {
+    color = AppColors.violet;
+  } else {
+    color = spendColor(category.current, category.target);
+  }
+  final detail = [
+    category.scheduleLabel,
+    ?category.statusNote,
+    if (category.limitReached) 'Limit reached',
+  ].join(' · ');
+  return ListRow(
+    leading: categoryBadge(category),
+    title: category.name,
+    subtitle: detail,
+    trailing: AmountText(
+      money(category.current),
+      detail: 'of ${money(category.target)}',
+      color: category.isOver ? AppColors.rust : AppColors.ink,
+    ),
+    below: FillBar(fraction: category.fraction, color: color),
+    onTap: onTap,
+  );
+}
 
 class BudgetsScreen extends StatelessWidget {
   final Ledger ledger;
@@ -198,8 +230,24 @@ class _BudgetDetailScreenState extends State<BudgetDetailScreen> {
   }
 
   Future<void> _addCategory() async {
-    final category = await showCategoryDialog(context);
-    if (category != null) ledger.addCategory(budget.id, category);
+    final category = await showCategoryDialog(context, allowTemporary: ledger.supportsTemporaryCategories);
+    if (category == null) return;
+    ledger.addCategory(budget.id, category);
+    final start = category.anchorDate;
+    if (category.isTemporary && start != null && start.isAfter(DateTime.now()) && mounted) {
+      // It starts later, so it will not be in the main list yet. Say where it went.
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('${category.name} starts ${dateShort(start)}. Find it under Past and upcoming until then.')),
+      );
+    }
+  }
+
+  void _openInactive() {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => InactiveCategoriesScreen(ledger: ledger, budget: budget),
+      ),
+    );
   }
 
   Future<void> _addMember() async {
@@ -322,30 +370,14 @@ class _BudgetDetailScreenState extends State<BudgetDetailScreen> {
     );
   }
 
-  Widget _categoryRow(BudgetCategory category) {
-    final isGoal = category.kind == CategoryKind.goal;
-    final color = isGoal ? AppColors.violet : spendColor(category.current, category.target);
-    final detail = isGoal
-        ? 'Savings goal'
-        : [category.frequency.label, if (category.periodLabel != null) category.periodLabel!].join(' · ');
-    return ListRow(
-      leading: categoryBadge(category),
-      title: category.name,
-      subtitle: detail,
-      trailing: AmountText(
-        money(category.current),
-        detail: 'of ${money(category.target)}',
-        color: category.isOver ? AppColors.rust : AppColors.ink,
-      ),
-      below: FillBar(fraction: category.fraction, color: color),
-      onTap: () => _openCategory(category),
-    );
-  }
+  Widget _categoryRow(BudgetCategory category) => categoryListRow(category, onTap: () => _openCategory(category));
 
   @override
   Widget build(BuildContext context) {
     final sources = ledger.incomeFor(budget.id);
     final canEdit = ledger.canEdit(budget);
+    final running = [for (final category in budget.categories) if (category.isActive) category];
+    final notRunning = budget.categories.length - running.length; // temporary ones that are upcoming or ended
     return Scaffold(
       appBar: AppBar(
         title: Text(budget.name),
@@ -374,8 +406,8 @@ class _BudgetDetailScreenState extends State<BudgetDetailScreen> {
               SliverToBoxAdapter(
                 child: EmptyState(
                   icon: Icons.category_outlined,
-                  message: 'Add a recurring limit, like Groceries, or a savings goal. '
-                      'Then log what you spend against it.',
+                  message: 'Add a recurring limit, like Groceries, a savings goal, or a temporary category '
+                      'for a set of dates. Then log what you spend against it.',
                   actionLabel: canEdit ? 'Add category' : null,
                   onAction: canEdit ? _addCategory : null,
                 ),
@@ -383,7 +415,18 @@ class _BudgetDetailScreenState extends State<BudgetDetailScreen> {
             else
               SliverToBoxAdapter(
                 child: GroupCard(
-                  children: [for (final category in budget.categories) _categoryRow(category)],
+                  children: [
+                    for (final category in running) _categoryRow(category),
+                    if (notRunning > 0)
+                      ListRow(
+                        key: const Key('past-and-upcoming'),
+                        leading: const IconBadge(icon: Icons.history, color: AppColors.inkFade),
+                        title: 'Past and upcoming',
+                        subtitle: 'Temporary categories that are not running now',
+                        trailing: Text('$notRunning', style: ledgerNumber(size: 15, color: AppColors.inkFade)),
+                        onTap: _openInactive,
+                      ),
+                  ],
                 ),
               ),
             SliverToBoxAdapter(
@@ -505,7 +548,7 @@ class _CategoryScreenState extends State<CategoryScreen> {
 
   void _loadPast() {
     final category = _currentCategory ?? widget.category;
-    if (!category.hasPeriod) {
+    if (!category.hasHistory) {
       _pastFuture = null;
       return;
     }
@@ -524,15 +567,25 @@ class _CategoryScreenState extends State<CategoryScreen> {
   Future<void> _addExpense() async {
     final merchants = await widget.ledger.loadMerchants(widget.budget.id); // suggestions for "Where was it from"
     if (!mounted) return; // the screen closed while the list loaded
-    final expense = await showExpenseDialog(context, merchants: merchants);
-    if (expense != null) {
-      widget.ledger.addExpense(widget.budget.id, widget.category.id, expense);
-    }
+    final category = _currentCategory ?? widget.category;
+    final expense = await showExpenseDialog(
+      context,
+      merchants: merchants,
+      initialDate: category.suggestedExpenseDate(DateTime.now()), // inside the dates when it is not running today
+    );
+    if (expense == null || !mounted) return;
+    final ok = await confirmExpenseDate(context, category, expense.date); // warns when it would not count
+    if (!ok || !mounted) return;
+    widget.ledger.addExpense(widget.budget.id, widget.category.id, expense);
   }
 
   Future<void> _edit() async {
     final category = _currentCategory ?? widget.category;
-    final updated = await showCategoryDialog(context, existing: category);
+    final updated = await showCategoryDialog(
+      context,
+      existing: category,
+      allowTemporary: widget.ledger.supportsTemporaryCategories,
+    );
     if (updated != null) widget.ledger.updateCategory(widget.budget.id, updated);
   }
 
@@ -552,12 +605,18 @@ class _CategoryScreenState extends State<CategoryScreen> {
   Widget _summary(BudgetCategory category) {
     final isGoal = category.kind == CategoryKind.goal;
     final color = isGoal ? AppColors.violet : spendColor(category.current, category.target);
-    final String status;
+    String status;
     if (isGoal) {
       status = category.remaining <= 0 ? 'Goal reached' : '${money(category.remaining)} left to save';
+    } else if (category.isOver) {
+      status = 'Over by ${money(-category.remaining)}';
+    } else if (category.limitReached) {
+      status = 'Limit reached';
     } else {
-      status = category.isOver ? 'Over by ${money(-category.remaining)}' : '${money(category.remaining)} left';
+      status = '${money(category.remaining)} left';
     }
+    final note = category.statusNote; // "Starts Oct 1" or "Ended Dec 31" when it is not running
+    if (note != null) status = '$note · $status';
     return GlassCard(
       tint: category.isOver ? AppColors.rust : null,
       child: Padding(
@@ -573,10 +632,12 @@ class _CategoryScreenState extends State<CategoryScreen> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Overline(isGoal ? 'Saved so far' : 'Spent this period'),
+                      Overline(isGoal ? 'Saved so far' : (category.isTemporary ? 'Spent in this window' : 'Spent this period')),
                       const SizedBox(height: 2),
                       Text(
-                        isGoal ? 'Savings goal' : (category.periodLabel ?? category.frequency.label),
+                        isGoal
+                            ? 'Savings goal'
+                            : (category.isTemporary ? category.scheduleLabel : (category.periodLabel ?? category.frequency.label)),
                         style: const TextStyle(fontSize: 12.5, color: AppColors.inkFade),
                       ),
                     ],
@@ -620,7 +681,9 @@ class _CategoryScreenState extends State<CategoryScreen> {
               style: TextStyle(
                 fontSize: 13,
                 fontWeight: FontWeight.w500,
-                color: category.isOver ? AppColors.rust : AppColors.inkFade,
+                color: category.isOver
+                    ? AppColors.rust
+                    : (category.limitReached ? AppColors.gold : AppColors.inkFade),
               ),
             ),
           ],
@@ -662,7 +725,9 @@ class _CategoryScreenState extends State<CategoryScreen> {
             SliverToBoxAdapter(child: _summary(category)),
             SliverToBoxAdapter(
               child: SectionHeader(
-                title: isGoal ? 'Contributions' : (category.hasPeriod ? 'Expenses this period' : 'Expenses'),
+                title: isGoal
+                    ? 'Contributions'
+                    : (category.isTemporary ? 'Expenses in this window' : (category.hasPeriod ? 'Expenses this period' : 'Expenses')),
                 onAdd: canEdit ? _addExpense : null,
                 addKey: const Key('add-expense'),
               ),
@@ -673,7 +738,9 @@ class _CategoryScreenState extends State<CategoryScreen> {
                   icon: isGoal ? Icons.savings_outlined : Icons.receipt_long_outlined,
                   message: isGoal
                       ? 'Nothing saved yet. Add an amount and it counts toward the goal.'
-                      : 'Nothing spent yet. Add an expense and it counts against the limit.',
+                      : (category.isTemporary
+                          ? 'Nothing spent yet. Expenses dated inside its dates count against the limit.'
+                          : 'Nothing spent yet. Add an expense and it counts against the limit.'),
                 ),
               )
             else

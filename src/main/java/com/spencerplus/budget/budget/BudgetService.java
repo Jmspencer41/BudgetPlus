@@ -10,6 +10,7 @@ import com.spencerplus.budget.budgetmembers.BudgetMemberRepository;
 import com.spencerplus.budget.category.Category;
 import com.spencerplus.budget.category.CategoryRepository;
 import com.spencerplus.budget.category.CategoryService;
+import com.spencerplus.budget.category.CategoryStatus;
 import com.spencerplus.budget.incomesource.IncomeSource;
 import com.spencerplus.budget.incomesource.IncomeSourceService;
 import com.spencerplus.budget.category.Category.CategoryType;
@@ -82,14 +83,19 @@ public class BudgetService {
 		return budgetRepository.save(budget);
 	}
 	
+	// Recurring categories are always active. A temporary one is active only inside its dates.
+	private boolean isActive(Category category) {
+		return categoryService.getCurrentWindow(category).status() == CategoryStatus.ACTIVE;
+	}
+	
 	public long getTotal(UUID budgetId) {
 		accessService.requireMember(budgetId);
 		List<Category> categories = categoryRepository.findByBudgetId(budgetId);
 		
 		long total = 0;
 		for (Category category : categories) {
-			if (category.getCategoryType() == CategoryType.GOAL) {
-				continue;
+			if (category.getCategoryType() == CategoryType.GOAL || !isActive(category)) {
+				continue; // goals are savings, and a temporary category only counts while it is running
 			}
 			total += category.getAmountCents();
 		}
@@ -104,7 +110,7 @@ public class BudgetService {
 		long totalRemaining = 0;
 		
 		for (Category category : categories) {
-			if (category.getCategoryType() == CategoryType.GOAL) {
+			if (category.getCategoryType() == CategoryType.GOAL || !isActive(category)) {
 				continue;
 			}
 			totalRemaining += categoryService.getRemainingAmount(category.getId());

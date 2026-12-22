@@ -32,9 +32,11 @@ public class CategoryController {
 				request.categoryType(), 
 				request.frequency(), 
 				request.amountCents(),
-				request.anchorDate() 
+				request.anchorDate(),
+				request.endDate(),
+				request.repeatsYearly()
 				);
-		return CategoryResponse.fromEntity(category, categoryService.getCurrentPeriod(category)); 
+		return CategoryResponse.fromEntity(category, categoryService.getCurrentWindow(category)); 
 	}
 	
 	@PutMapping("/{id}")
@@ -45,9 +47,11 @@ public class CategoryController {
 				request.categoryType(),
 				request.frequency(),
 				request.amountCents(),
-				request.anchorDate()
+				request.anchorDate(),
+				request.endDate(),
+				request.repeatsYearly()
 				);
-		return CategoryResponse.fromEntity(category, categoryService.getCurrentPeriod(category));
+		return CategoryResponse.fromEntity(category, categoryService.getCurrentWindow(category));
 	}
 
 	@DeleteMapping("/{id}")
@@ -71,7 +75,7 @@ public class CategoryController {
 		List<CategoryResponse> response = new ArrayList<>();
 		
 		for (Category category : categories) {
-			response.add(CategoryResponse.fromEntity(category, categoryService.getCurrentPeriod(category))); 
+			response.add(CategoryResponse.fromEntity(category, categoryService.getCurrentWindow(category))); 
 		}
 		return response;
 	}

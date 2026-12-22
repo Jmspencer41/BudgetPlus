@@ -2,7 +2,7 @@
 
 An open source, self hosted budgeting app for households. Run it on your own server, keep your financial data at home, and share budgets with the people you live with.
 
-**Current version:** v1.0.0-beta.3.1 (beta). Prebuilt images for every version are on the [GitHub Container Registry](https://github.com/Jmspencer41/budget-app/pkgs/container/budget-app), and tags are listed on the [tags page](https://github.com/Jmspencer41/budget-app/tags).
+**Current version:** v1.0.0-beta.4 (beta). Prebuilt images for every version are on the [GitHub Container Registry](https://github.com/Jmspencer41/budget-app/pkgs/container/budget-app), and tags are listed on the [tags page](https://github.com/Jmspencer41/budget-app/tags).
 
 If you want to help develop the project, see [DEVELOPMENT.md](DEVELOPMENT.md).
 
@@ -19,6 +19,7 @@ Suggestions for features and improvements are always welcome, just [open an issu
 
 * Shared budgets with roles: owner, editor, or viewer
 * Categories as either a recurring spending limit (daily to yearly) or a savings goal, with past periods you can look back at. Edit a category's name, amount, or schedule at any time
+* Temporary categories: one limit for a set of dates, like a Christmas fund from October to December that comes back every year, or a one-off purchase you want to finish by a date. They only show while they are running, and move to "Past and upcoming" afterward
 * Log expenses or contributions against a category, with where they were from (stores are remembered per budget, ignoring case, spaces, and punctuation). Edit an expense, move it to another category, or delete it
 * Paychecks on a schedule (weekly, every two weeks, twice a month, monthly) or side income you log by hand
 * "This month" overview: income so far, spending, and what is left
@@ -71,7 +72,7 @@ curl -L -o docker-compose.yml \
   https://raw.githubusercontent.com/Jmspencer41/budget-app/main/docker-compose.release.yml
 ```
 
-This downloads the compose file and saves it as `docker-compose.yml`. It uses the `latest` image, which is the newest release. To stay on one version, edit the `image:` line, for example `ghcr.io/jmspencer41/budget-app:1.0.0-beta.3.1`. Next, create `.env` as shown in [Configure](#configure), then [start it](#start-it-and-create-the-admin-account). With the prebuilt image, leave `--build` off the commands:
+This downloads the compose file and saves it as `docker-compose.yml`. It uses the `latest` image, which is the newest release. To stay on one version, edit the `image:` line, for example `ghcr.io/jmspencer41/budget-app:1.0.0-beta.4`. Next, create `.env` as shown in [Configure](#configure), then [start it](#start-it-and-create-the-admin-account). With the prebuilt image, leave `--build` off the commands:
 
 ```bash
 docker compose pull      # download the images
@@ -85,7 +86,7 @@ Image versions are listed on the [package page](https://github.com/Jmspencer41/b
 ```bash
 git clone https://github.com/Jmspencer41/budget-app.git
 cd budget-app
-git checkout v1.0.0-beta.3.1        # optional: build this version instead of the latest code
+git checkout v1.0.0-beta.4          # optional: build this version instead of the latest code
 ```
 
 The first build takes several minutes because it compiles both the Flutter web app and the Java API. Later builds are quick. When building from source, use `docker compose up -d --build`.
@@ -233,7 +234,7 @@ Back up first (see [Back up and restore](#back-up-and-restore)). Database change
 ### Prebuilt image (Option 1)
 
 1. Check the [tags page](https://github.com/Jmspencer41/budget-app/tags) (or [releases page](https://github.com/Jmspencer41/budget-app/releases)) for the new version.
-2. If your `docker-compose.yml` uses `:latest`, skip this step. If it pins a version, change it on the `image:` line, for example `ghcr.io/jmspencer41/budget-app:1.0.0-beta.3.1`. Or download the compose file again over the old one (your `.env` is not touched).
+2. If your `docker-compose.yml` uses `:latest`, skip this step. If it pins a version, change it on the `image:` line, for example `ghcr.io/jmspencer41/budget-app:1.0.0-beta.4`. Or download the compose file again over the old one (your `.env` is not touched).
 3. Pull and restart:
 
 ```bash
@@ -356,7 +357,8 @@ This is a beta. Expect rough edges, and back up before every update.
 * No password change or reset in the app yet; the admin resets passwords from the server.
 * Only the admin can add accounts, and accounts cannot be removed from the app yet.
 * Sign in lasts 7 days, and a single session cannot be signed out remotely (changing `JWT_SECRET` signs out everyone).
-* Editing a category changes how its **past periods** are shown: history always uses the category's current limit and schedule.
+* Editing a category changes how its **past periods** are shown: history always uses the category's current limit and schedule. For a temporary category that repeats every year, editing its dates changes every year's window.
+* Spending dated outside a temporary category's dates does not count toward it (the app asks before logging it).
 * Categories, expenses, paychecks, and budget names can be edited, but members and side-income payments can only be added or removed. A member's role cannot be changed.
 * Editors can change or delete anyone's expenses and income on a budget they edit, not only their own.
 * Scheduled paychecks are calculated from the schedule; every paycheck is assumed to be the same amount.
@@ -373,7 +375,7 @@ See [DEVELOPMENT.md](DEVELOPMENT.md) for how to build, run, and test the project
 ### Releasing a new version (maintainers)
 
 1. Run `mvn test` and the Dart tests (`flutter test`, see [DEVELOPMENT.md](DEVELOPMENT.md#test)). Update `<version>` in `pom.xml`. `docker-compose.release.yml` uses `:latest`, so it needs no edit.
-2. Merge to `main`, then tag and push, for example: `git tag -a v1.0.0-beta.4 -m "Beta 4" && git push origin v1.0.0-beta.4`.
+2. Merge to `main`, then tag and push, for example: `git tag -a v1.0.0-beta.5 -m "Beta 5" && git push origin v1.0.0-beta.5`.
 3. The **Release image** workflow runs the Java tests and publishes `ghcr.io/jmspencer41/budget-app:<version>` (the tag without the `v`) and moves `latest` to it. Every tag moves `latest`, including betas.
 4. Optionally create a GitHub Release from the tag with notes, and attach `docker-compose.release.yml` and `.env.example`.
 
