@@ -2,9 +2,11 @@
 
 This document explains how the whole project works: what each piece does, how the pieces talk to each other, how data moves from a button tap in the app to a row in Postgres, and what is still missing. It is written so a new contributor (or an AI assistant) can read it once and understand the codebase without opening every file.
 
-Last reviewed against the code: November 29, 2026 (every Java file, migration, test, the Docker files, and the Flutter `lib/` folder). See [section 17](#17-change-log) for what changed.
+Last reviewed against the code: December 21, 2026 (Java packages, controllers, migrations, tests, the Docker and CI files, and the Flutter `lib/` folder). See [section 17](#17-change-log) for what changed.
 
-**Status:** the launch fix list is finished (section 15.1). What is left is deployment (see `README.md`) and the stretch goals in section 15.3.
+**Status:** version `1.0.0-beta.3.1` (latest git tag `v1.0.0-beta.3.1`). The launch fix list is finished (section 15.1), the Docker image is published to GHCR on every `v*` tag, and categories and expenses can now be edited. What is left is the stretch goals in section 15.3 and a few open design decisions (section 14).
+
+**Quick orientation for a new AI agent:** read sections 1, 3, 5.4, 5.6, and 13 first (what it is, the layers, the access rules, the conventions). Then look at section 14 (what is deliberately missing) before proposing changes. Rules that are easy to break: never edit Flyway migrations V1 to V8 (next is V9), never return entities from controllers, every service method calls `AccessService` first, money is whole cents, and the signed in user always comes from the token.
 
 ---
 
@@ -49,9 +51,9 @@ Inside a budget:
 
 It is **API first**. The backend is a Spring Boot REST API that returns JSON and requires a sign in token. The client is a Flutter app that can build for web, Android, iOS, Linux, macOS, and Windows from one codebase. No client ever talks to the database directly.
 
-It ships as **Docker Compose**: one container for the app (the API plus the compiled Flutter web app) and one container for Postgres. The first deployment runs at `budget.spencerplus.com` behind Nginx Proxy Manager and Cloudflare. Publishing a prebuilt image (GHCR or Docker Hub) is the next step.
+It ships as **Docker Compose**: one container for the app (the API plus the compiled Flutter web app) and one container for Postgres. The first deployment runs at `budget.spencerplus.com` behind Nginx Proxy Manager and Cloudflare. A prebuilt image is published to GHCR (`ghcr.io/jmspencer41/budget-app`) by GitHub Actions on every `v*` tag (section 12.3), and `docker-compose.release.yml` runs that image instead of building from source.
 
-The final app name is undecided. The docs say "Budget+"; the Flutter client, the web title, and the Android label say "Budget Buddy".
+The final app name is still officially undecided, but "Budget+" is now used everywhere users see it (docs, the Flutter app title, the web manifest, the Android label). "Budget Buddy" survives only in internal identifiers: the device storage keys `budget_buddy_ledger_v2` / `_v1` (leave them alone, renaming would drop saved local data) and the old README "name note".
 
 License: **AGPL-3.0**.
 
@@ -63,27 +65,25 @@ License: **AGPL-3.0**.
 budget-app/
 ├── pom.xml                      Maven build for the backend (like package.json for Java)
 ├── Dockerfile                   3-stage build: Flutter web → Maven jar → JRE runtime
-├── docker-compose.yml           Runs Postgres (budget-db) and the app (budget-api)
+├── docker-compose.yml           Builds from source: Postgres (budget-db) and the app (budget-api)
+├── docker-compose.release.yml   Same stack but pulls the published GHCR image (attached to each GitHub Release)
+├── .github/workflows/release.yml  On a `v*` tag: run `mvn test`, then build and push the image to GHCR
+├── .dockerignore                Keeps .git, target/, Flutter build output, and *.md out of the Docker context
 ├── .env.example                 Template for DB_USER, DB_PASSWORD, TZ, JWT_SECRET (copy to .env)
 ├── .env                         Real values. Gitignored. Never commit.
 ├── .gitignore                   Secrets, build output, IDE files, and Flutter's per-machine generated files
-├── start-server.sh              Linux helper: pulls main, builds, starts, waits for the API
-├── start.ps1                    Windows helper: same idea, then launches Flutter
-├── linuxInstructions.md         Step by step home lab setup on Linux
-├── windowsInstructions.md       Step by step setup on Windows with Docker Desktop
 ├── CONTEXT.md                   This file
-├── DEVELOPMENT.md               Contributor setup
-├── README.md                    End user install and deployment guide
+├── DEVELOPMENT.md               Contributor setup (Linux and WSL), tests, releasing
+├── README.md                    End user install, deployment, and maintainer release guide
 ├── LICENSE                      AGPL-3.0
-├── scripts/
-│   └── seed_test_data.sql       Test data for manual testing (section 16)
 ├── docs/
-│   ├── overview.md              Original design overview
-│   └── sql_table_diagram.drawio Database diagram (open with draw.io)
+│   ├── sql_table_diagram.drawio Database diagram (open with draw.io; may not show `merchants` yet)
+│   └── .$sql_table_diagram.drawio.bkp   Accidentally committed draw.io lock file (safe to delete)
 └── src/
     ├── test/java/com/spencerplus/budget/
     │   ├── budgetmembers/BudgetMemberServiceTest.java   Mockito tests for adding members
     │   ├── category/CategoryPeriodTest.java             Period date math
+    │   ├── merchant/MerchantServiceTest.java            Store name keys, cleaning, find-or-create
     │   ├── incomesource/IncomeSourcePayDatesTest.java   Pay date math
     │   └── user/UserServiceTest.java                    Setup, admin-only account creation, login
     ├── main/
@@ -95,7 +95,7 @@ budget-app/
     │   │   ├── budgetmembers/             Who is on which budget, with what role
     │   │   ├── category/                  Spending limits, savings goals, periods and history
     │   │   ├── transaction/               Purchases logged against categories
-│   │   ├── merchant/                  Stores (where a purchase was from), one list per budget
+    │   │   ├── merchant/                  Stores (where a purchase was from), one list per budget
     │   │   ├── incomesource/              Paychecks and side jobs
     │   │   └── incomeentry/               Individual payments received
     │   └── resources/
@@ -106,11 +106,14 @@ budget-app/
         ├── pubspec.yaml
         ├── lib/                           ALL the app's Dart code lives here
         │   └── screens/                   account, setup, settings, overview, budgets, category history, income
+        ├── assets/fonts/                  Bundled Inter font (Regular, Medium, SemiBold, Bold; OFL license)
         ├── test/                          widget_test, pay_dates_test, account_session_test
         ├── web/                           index.html, manifest, favicon, icons, logo source images
         ├── android/ ios/ linux/ macos/ windows/   Native shells per platform (mostly generated)
         └── analysis_options.yaml          Lint rules
 ```
+
+The earlier helper scripts and extra guides (`start-server.sh`, `start.ps1`, `linuxInstructions.md`, `windowsInstructions.md`, `scripts/seed_test_data.sql`, `docs/overview.md`) were deleted from the repo. Older change log entries still mention them. Use `docker compose` directly and `README.md` for setup.
 
 Not committed (see `.gitignore`): `target/`, `.env`, `docker-compose.override.yml`, `android/local.properties`, every `Flutter/ephemeral/` folder, `ios/Flutter/Generated.xcconfig`, `ios/Flutter/flutter_export_environment.sh`, and the generated plugin registrants for Android and iOS. Those files hold machine-specific paths.
 
@@ -189,7 +192,7 @@ docker compose up -d --build
 - Postgres is only reachable inside the Docker network. Use `docker exec ... psql` (section 16) to look at it.
 - `TZ` in `.env` sets the API container's time zone (for example `America/New_York`). It decides what "today" is for category periods. See 12.2.
 - `JWT_SECRET` is required. If it is missing or empty, `docker compose` refuses to start and prints `Set JWT_SECRET in .env`.
-- `start-server.sh` (Linux) and `start.ps1` (Windows) wrap this: they pull `main`, create `.env` if missing, build, start, wait until port 8080 answers, and print the applied migrations. A `.env` they create from `.env.example` has an empty `JWT_SECRET`, so fill it in before the first start.
+- To run the published image instead of building, download `docker-compose.release.yml` as `docker-compose.yml` and use `docker compose up -d` (no `--build`). `README.md` has the full server walkthrough.
 
 After a rebuild, browsers cache the old favicon and Flutter's service worker caches assets. If the UI looks stale, open DevTools → Application → Clear site data, then hard refresh (Ctrl+Shift+R). After a database wipe the app notices the server needs setup again and drops the old saved session on its own.
 
@@ -264,7 +267,7 @@ The `z` on the volume is for SELinux on Fedora.
 | Security | `spring-boot-starter-security` (BCrypt, stateless JWT filter, CORS) |
 | Validation | `spring-boot-starter-validation` (`@NotNull`, `@NotBlank`, `@Positive`, `@Min`, `@Size`) |
 | JWT | `jjwt-api`, `jjwt-impl`, `jjwt-jackson` 0.12.6. Used by `JwtService`. |
-| Testing | `spring-boot-starter-test` (JUnit 5, Mockito), `spring-security-test`, Testcontainers 1.20.1 (in the pom, not used yet). Four test classes, none start Spring or need a database (5.8). |
+| Testing | `spring-boot-starter-test` (JUnit 5, Mockito), `spring-security-test`, Testcontainers 1.20.1 (in the pom, not used yet). Five test classes, none start Spring or need a database (5.8). |
 | Packaging | `spring-boot-maven-plugin` builds one fat jar: `budget-app-0.0.1-SNAPSHOT.jar` |
 
 No Lombok. Getters and setters are written by hand.
@@ -406,7 +409,10 @@ Server wide: only the **admin** can create accounts (`POST /api/users`). The adm
 | `IncomeSourcePayDatesTest` | 8 | Pay date math, received, expected, next payday. Service built with `null` dependencies. |
 | `CategoryPeriodTest` | 3 | Jan 31 monthly anchor, weekly boundaries, a date before the anchor. |
 | `BudgetMemberServiceTest` | 6 | Every branch of `createBudgetMember`, with Mockito mocks. `nonOwnerIsForbidden` makes the `AccessService` mock throw and checks that nothing else is looked up or saved. |
+| `MerchantServiceTest` | 7 | Store key rules (`toKey`, `cleanName`) and `findOrCreate` behavior, including the duplicate-insert race. |
 | `UserServiceTest` | 10 | First account becomes admin; setup refused once accounts exist (409); non-admin cannot create accounts (403); admin creates a normal account with a trimmed, lowercased email; duplicate email and the save race (409); password stored hashed; unknown email and wrong password both 401 (and the dummy BCrypt check runs); right password signs in. |
+
+There are **no tests yet for `updateCategory` or `updateTransaction`**, the controllers, the security filter chain, or database behavior (cascades, CHECK constraints).
 
 `AccessService` is a mock in the service tests, so it passes unless a test makes it throw (`doThrow(...).when(accessService).requireX(...)`).
 
@@ -444,7 +450,7 @@ Income tables (V4, V5) come before categories (V6) because of the Budget and Cat
 
 **Pre-release edits, made on purpose while every database was still disposable** (each time every database was wiped with `docker compose down -v`): V6 on November 3 (category `anchor_date`), V4 on November 4 (income anchor and CHECK constraints), V1 and V3 to V7 on November 28 (lowercase email index and foreign key indexes), V1 on November 29 (`is_admin`), and V7 on November 30 (`merchants` table and `transactions.merchant_id`, replacing the unused `merchant` text column; the beta server's database was wiped too, since only the developer was using it).
 
-**From v1.0.0-beta.2 on, V1 to V8 are frozen for good.** Every later schema change goes in a new file, starting with V9.
+**From v1.0.0-beta.2 on, V1 to V8 are frozen for good.** Every later schema change goes in a new file, starting with V9. Beta 3 (editable categories and expenses) needed no schema change.
 
 ### 6.2 Tables
 
@@ -566,7 +572,7 @@ Foreign keys pointing at `users` have **no cascade**, and there is no endpoint t
 - **Money is `BIGINT` cents**, never floating point.
 - **Derived values are never stored.** Budget totals, category remaining, every period, and every month's income are calculated on request.
 - **One anchor date per category** defines all its periods. The client turns friendly choices ("1st of the month", "weeks start Friday") into that one date.
-- **Categories cannot be edited.** History computed from current settings stays accurate.
+- **Categories can be edited** (since beta 3): name, type, frequency, amount, and anchor. Transactions stay attached. **Consequence:** history is computed from the category's *current* amount and anchor, so editing a limit or schedule silently rewrites every past period's numbers (limit, and which period each transaction falls in). This is accepted for now; a fix would need stored limit versions (a V9 migration). See 14.2.
 - **One income source has exactly one destination budget.** A split paycheck is two sources.
 - **Scheduled income is calculated, not logged**; **irregular income is logged.**
 - **The anchor is a fixed payday, not a "next" payday**, so it never goes stale.
@@ -635,6 +641,7 @@ There is no way to change a member's role, transfer ownership, or leave a budget
 - **Records**: `CreateCategoryRequest(budgetId, name, categoryType, frequency?, amountCents @Positive, anchorDate?)`, `CategoryResponse(... , anchorDate, periodStart, periodEnd)`, `CategoryPeriod(start, end)` (internal), `CategoryPeriodResponse(periodStart, periodEnd, limitCents, spentCents, remainingCents)`.
 - **Service** `CategoryService`:
   - `createCategory`: `requireEditor(budgetId)`, then the recurring/goal rules (400), then save.
+  - `updateCategory(id, name, type, frequency, amountCents, anchorDate)`: `requireCategoryEditor` (404/403), the same `validateSchedule` rules as create, then save. Everything but the budget can change, and transactions stay attached, so switching a recurring limit to a goal (or back) just changes how the same transactions are counted.
   - `deleteCategory`: `requireCategoryEditor` (404/403), then delete (cascade).
   - `getCategory`: `requireCategoryMember` (404/403). Used by remaining and history.
   - `getRemainingAmount`: goals subtract every transaction; recurring subtract the current period's.
@@ -642,7 +649,7 @@ There is no way to change a member's role, transfer ownership, or leave a budget
   - `getHistory(id, periods)`: newest first, back to the anchor or `periods` rows. 400 for goals or `periods` outside 1 to 60.
   - `getPeriodContaining(frequency, anchor, date)`: public pure date math (tested).
   - `getCategoriesForBudget`: `requireMember`.
-- **Controller** at `/api/categories`: `POST`, `PUT /{id}` with `UpdateCategoryRequest(name, categoryType, frequency?, amountCents, anchorDate?)` (everything but the budget; same schedule rules as create, checked by the shared `validateSchedule`), `GET /budget/{budgetId}`, `GET /{id}/remaining`, `GET /{id}/history?periods=` (default 6), `DELETE /{id}`.
+- **Controller** at `/api/categories`: `POST`, `PUT /{id}` with `UpdateCategoryRequest(name, categoryType, frequency?, amountCents, anchorDate?)` (everything but the budget; same schedule rules as create, checked by the shared `validateSchedule`; returns `CategoryResponse` with the current period), `GET /budget/{budgetId}`, `GET /{id}/remaining`, `GET /{id}/history?periods=` (default 6), `DELETE /{id}`.
 
 ### 7.5 `transaction`
 
@@ -650,6 +657,7 @@ There is no way to change a member's role, transfer ownership, or leave a budget
 - **Repository**: `findByCategoryId`, `findByUserId` (unused), `findByCategoryIdAndTransactionDateBetween`, `...GreaterThanEqual`, `...LessThanEqual`.
 - **Service** `TransactionService`:
   - `createTransaction(categoryId, merchantName, description, amountCents, transactionDate)`: `requireCategoryEditor` (which returns the category), then `MerchantService.findOrCreate(category.budgetId, merchantName)`, then saves with `userId = currentUserId()` and the store's ID (or null). Returns the `TransactionResponse`. Not `@Transactional`, so the store lookup can retry after a duplicate insert.
+  - `updateTransaction(id, categoryId, merchantName, description, amountCents, transactionDate)`: 404 if missing, then `requireCategoryEditorOrNotFound` on its current category. A different `categoryId` moves it: the caller must be an editor of the new category too, and it must be on the **same budget** (else 400). The store is found or created on the target budget; a null or blank store clears it. `userId` stays the person who logged it, so editors can rewrite other people's expenses (14.2). Not `@Transactional`, for the same store-retry reason as create.
   - `deleteTransaction`: 404 if missing, then `requireCategoryEditorOrNotFound` (404 for outsiders, 403 for viewers).
   - `getTransactionForCategory(categoryId, from?, to?)`: `requireCategoryMember`; branches on which bounds are given (no `LocalDate.MIN`/`MAX`, which Postgres cannot store); `from` after `to` → 400. Loads the budget's store names once and returns `TransactionResponse`s with `merchantName` filled in.
 - **Controller** at `/api/transactions`: `POST` with `CreateTransactionRequest(categoryId, merchantName? @Size(max = 100), description?, amountCents, transactionDate)`, `PUT /{id}` with `UpdateTransactionRequest` (same fields; a different `categoryId` moves it, same budget only, else 400; a blank store clears it; `userId` keeps the person who logged it), `GET /category/{categoryId}?from=&to=`, `DELETE /{id}`.
@@ -719,8 +727,10 @@ Base URL: `http://localhost:8080` locally, or your public address. All bodies ar
 | GET | `/api/categories/budget/{budgetId}` | | viewer | `CategoryResponse[]` with current period |
 | GET | `/api/categories/{id}/remaining` | | viewer | cents |
 | GET | `/api/categories/{id}/history?periods=` | 1 to 60, default 6 | viewer | `CategoryPeriodResponse[]` newest first |
+| PUT | `/api/categories/{id}` | `name, categoryType, frequency?, amountCents, anchorDate?` | editor | `CategoryResponse`, 400, 404 |
 | DELETE | `/api/categories/{id}` | | editor | empty 200, 404 |
 | POST | `/api/transactions` | `categoryId, merchantName?, description?, amountCents, transactionDate` | editor | `TransactionResponse` (with `merchantId`, `merchantName`) |
+| PUT | `/api/transactions/{id}` | `categoryId, merchantName?, description?, amountCents, transactionDate` | editor (of the old and, if moving, the new category) | `TransactionResponse`, 400 (other budget), 404 |
 | GET | `/api/transactions/category/{categoryId}?from=&to=` | both optional | viewer | `TransactionResponse[]`, 400 if from > to |
 | DELETE | `/api/transactions/{id}` | | editor | empty 200, 404 |
 | GET | `/api/merchants/budget/{budgetId}` | | viewer | `[{id, name}]` sorted by name |
@@ -734,7 +744,7 @@ Base URL: `http://localhost:8080` locally, or your public address. All bodies ar
 
 Any route can also return 401 (no token or bad token) and 403 (not allowed).
 
-**Not implemented:** updates for transactions, members, and income entries (categories stay fixed on purpose); changing roles, transferring ownership, leaving a budget; changing or resetting a password in the app; deleting a user; listing accounts.
+**Not implemented:** updates for members and income entries (categories, transactions, budgets, and income sources can be edited); changing roles, transferring ownership, leaving a budget; changing or resetting a password in the app; deleting a user; listing accounts.
 
 ### JSON examples
 
@@ -877,7 +887,7 @@ budget remaining               = sum(current period remaining of RECURRING categ
 ### 9.3 Limitations
 
 - Budget level totals still add periods of different lengths (a weekly limit plus a monthly one). The client does not call these endpoints.
-- History runs one query per period (up to 60), and uses the category's current `amountCents` for every past period. Correct only because categories cannot be edited.
+- History runs one query per period (up to 60), and uses the category's current `amountCents` and anchor for every past period. Since categories became editable (beta 3) this means **editing a category rewrites its past periods** (14.2).
 - Category periods use the server's today; income uses the client's `asOf`. Near midnight for someone in another time zone, the two can disagree.
 
 ### 9.4 Income paydays and month totals
@@ -928,9 +938,9 @@ Dart notes for Java developers: a leading underscore makes something **private t
 ### 10.2 Folder roles
 
 - **`lib/`**: all of the app's real code.
-- **`pubspec.yaml`**: package `frontend_app`, version `1.0.0+1`, Dart SDK `^3.11.5`, dependencies `http`, `shared_preferences`, `cupertino_icons`; dev `flutter_test`, `flutter_lints`.
-- **`test/`**: `widget_test.dart` (2 widget tests, local only mode), `pay_dates_test.dart` (7 tests), `account_session_test.dart` (a remote account is saved with its token and without its password).
-- **`web/`**: `index.html` and `manifest.json` (title and name Budget Buddy, theme color `#070B14`), the Spencer+ favicon and icons, and the logo source images.
+- **`pubspec.yaml`**: package `frontend_app`, version `1.0.0+1` (not kept in step with the release tags; the real release version is `<version>` in `pom.xml`), Dart SDK `^3.11.5`, dependencies `http`, `shared_preferences`, `cupertino_icons`; dev `flutter_test`, `flutter_lints`. The bundled Inter font is declared under `flutter: fonts:`.
+- **`test/`**: `widget_test.dart` (4 widget tests, local only mode, including the store field and suggestions), `pay_dates_test.dart` (7 tests), `account_session_test.dart` (a remote account is saved with its token and without its password).
+- **`web/`**: `index.html` and `manifest.json` (title and name Budget+, theme color `#070B14`), the Spencer+ favicon and icons, and the logo source images.
 - **`android/`, `ios/`, `linux/`, `macos/`, `windows/`**: native shells. Their per-machine generated files are gitignored (section 2).
 
 ### 10.3 Two modes: local only and remote
@@ -966,6 +976,8 @@ State: `budgets`, `incomes`, `account`, `signedIn`, `loaded`, `needsSetup` (remo
 | `signOut` | `signedIn = false` | Also clears the token and **empties `budgets` and `incomes`** before saving; keeps only the email for the sign in form |
 | `addBudget` | Inserts locally | `POST /api/budgets`, then `addMember` for each extra person that has an email |
 | `deleteBudget`, `addCategory`, `removeCategory`, `addExpense`, `removeExpense`, `addIncome`, `logSideHustle`, `removePayment`, `removeIncome` | Local change | The matching API call |
+| `updateCategory(budgetId, category)` | Replaces the category in place (keeps its expenses) | `PUT /api/categories/{id}` |
+| `updateExpense(budgetId, fromCategoryId, toCategoryId, expense)` | Edits, or moves between categories | `PUT /api/transactions/{id}` (the category in the body moves it) |
 | `addMember` | Adds locally (unique name) | Looks up the email, then `POST /api/budgetmembers`. Email required. |
 | `removeMember` | Removes locally (never the owner) | `DELETE /api/budgetmembers/{member.id}` |
 | `updatePaycheck` | Edits locally | Edits the object first, then `PUT /api/incomesources/{id}` |
@@ -986,7 +998,8 @@ Private helpers:
 - Every request sends `Content-Type: application/json` and, when a token is set, `Authorization: Bearer <token>`.
 - `needsSetup()`, `setupAdmin(account)` (409 → "This server is already set up. Sign in instead."), `addAccount(...)` (409 → "An account with X already exists.", 403 → "Only the server admin can add accounts."), `login(...)`. Accounts are built from `AuthResponse`, including `token` and `admin`.
 - `addMember` looks up the user by email (`by-email`; 404 becomes "No account found for X...") and turns a 409 into "That person is already on this budget."
-- `createBudget(title)`, `addExpense(...)`, and `addIncome(source)` send no user IDs; the server uses the token. `addCategory` sends `null` frequency and anchor for goals. `addExpense` sends the store as `merchantName` (null when blank) and the label as `description`. `loadMerchants(budgetId)` lists the budget's store names for the expense dialog. `addIncome` and `updateIncome` share `_incomeSchedule`.
+- `createBudget(title)`, `addExpense(...)`, and `addIncome(source)` send no user IDs; the server uses the token. `addCategory` and `updateCategory` share `_categoryFields` (goals send `null` frequency and anchor); `addExpense` and `updateExpense` share `_expenseFields`. `addExpense` sends the store as `merchantName` (null when blank) and the label as `description`. `loadMerchants(budgetId)` lists the budget's store names for the expense dialog. `addIncome` and `updateIncome` share `_incomeSchedule`.
+- Edits: `updateCategory`, `updateExpense`, `updateIncome`.
 - Deletes: `deleteBudget`, `deleteCategory`, `deleteExpense`, `deleteMember`, `deleteIncome`, `deletePayment`.
 - `loadBudgets()`: `GET /api/budgets`, then per budget its members and categories. `_categories` loads each recurring category's transactions from **the earlier of the period start and the 1st of this month to the later of the period end and the end of this month**, so both the category screen (current period) and the Overview (calendar month) are complete. Goals load every transaction.
 - `loadIncome(budgets)`: per budget the sources with `?asOf=<device date>`, then per source its entries.
@@ -1034,11 +1047,11 @@ Money in the client is a `double` of dollars; the API layer converts to and from
 
 **`screens/income_screen.dart`**: `IncomeScreen` (glass cards), `IncomeRow` ("Budget · Every 2 weeks · next Nov 7" and "$0.00 so far · $4,000.00 this month"; tap a paycheck to edit, a side hustle to open it; Log button for side hustles only), `SideHustleScreen`.
 
-**`dialogs.dart`**: `showCreateBudgetDialog`, `showAddMemberDialog`, `showCategoryDialog` (frequency specific start options turned into one anchor date; date pickers allow today or earlier; pass `existing:` to edit, which keeps the saved anchor until the type, frequency, or start is changed), `showExpenseDialog` (dates 2000 to 2100), `showEditExpenseDialog` (adds a category picker for moving it and a Delete button) and `editExpense` (the whole edit flow, used by every expense list), `showConfirmDialog`, `showIncomeDialog` (payday picker up to a year ahead; second payday for twice a month; blocks the same day twice), `showLogIncomeDialog`.
+**`dialogs.dart`**: `showCreateBudgetDialog`, `showAddMemberDialog`, `showCategoryDialog` (frequency specific start options turned into one anchor date; date pickers allow today or earlier; pass `existing:` to edit, which keeps the saved anchor until the type, frequency, or start is changed), `showExpenseDialog` (dates 2000 to 2100), `showEditExpenseDialog` (adds a category picker for moving it and a Delete button; returns an `ExpenseResult` with the edited expense, the target category, or a delete flag) and `editExpense` (the whole edit flow, used by every expense list: loads store suggestions, shows the dialog, then calls `ledger.removeExpense` or `ledger.updateExpense`; the Delete button only shows when `ledger.canEdit(budget)`), `showConfirmDialog`, `showIncomeDialog` (payday picker up to a year ahead; second payday for twice a month; blocks the same day twice), `showLogIncomeDialog`.
 
 **`format.dart`**: `money`, `dateShort`, `monthYear`, `sameMonth`, `parseMoney`, `periodRange`.
 
-**`theme.dart`**: dark "space" theme with the bundled Inter font (`assets/fonts`, Latin subset, OFL), `AppColors` (moss / gold / rust are status only; sky, violet, pink, teal are for avatars and icons), `Space` (the spacing scale), `spendColor`, `ledgerNumber` (tabular figures). Widgets: `SpaceBackground` (also centers content at `maxContentWidth` 680), `PageHeader`, `CircleAction`, `SectionHeader`, `GlassCard` (neutral unless given a status `tint`; no blur on purpose), `GroupCard` (one card, rows with dividers), `ListRow`, `AmountText`, `IconBadge`, `LetterBadge`, `AvatarStack`, `FillBar`, `ProgressRing`, `RoleBadge`, `RowAction`, `EmptyNote`, `EmptyState`, `HelperText`, `DateField`, `Overline`, `StatBlock`, `BrandMark`. `categoryIcon` guesses an icon from a category's name.
+**`theme.dart`** (about 1,100 lines; the beta 3 redesign replaced the old light paper look): dark "space" theme with the bundled Inter font (`assets/fonts`, Latin subset, OFL), `AppColors` (moss / gold / rust are status only; sky, violet, pink, teal are for avatars and icons), `Space` (the spacing scale), `spendColor`, `ledgerNumber` (tabular figures). Widgets: `SpaceBackground` (also centers content at `maxContentWidth` 680), `PageHeader`, `CircleAction`, `SectionHeader`, `GlassCard` (neutral unless given a status `tint`; no blur on purpose), `GroupCard` (one card, rows with dividers), `ListRow`, `AmountText`, `IconBadge`, `LetterBadge`, `AvatarStack`, `FillBar`, `ProgressRing`, `RoleBadge`, `RowAction`, `EmptyNote`, `EmptyState`, `HelperText`, `DateField`, `Overline`, `StatBlock`, `BrandMark`. `categoryIcon` guesses an icon from a category's name.
 
 ### 10.5 How the UI redraws
 
@@ -1052,7 +1065,7 @@ A screen calls a `Ledger` method; in remote mode the API call runs in the backgr
 
 ### 10.7 Android, iOS, and desktop specifics
 
-- Application id `com.spencerplus.budget`, label "Budget Buddy", Spencer+ launcher icon. The Kotlin package folder is still `com.example.frontend_app`.
+- Application id `com.spencerplus.budget`, label "Budget+", Spencer+ launcher icon. The Kotlin package folder is still `com.example.frontend_app`.
 - The main manifest has the `INTERNET` permission and `usesCleartextTraffic="true"` (plain `http://` to every address, for a home server).
 - iOS and macOS launcher icons are still Flutter's defaults and need a Mac to build.
 
@@ -1069,12 +1082,12 @@ Flutter, the Android command line tools, and the emulator all work from the term
 | `Account` | `AuthResponse` / `User` | token and `admin` saved, password not (remote) |
 | `Budget.name` | `Budget.title` | |
 | `Member` | `BudgetMemberView` | role lowercase ↔ uppercase; `Member.id` = membership row ID |
-| `BudgetCategory` | `Category` | `kind` ↔ `categoryType`; `target` dollars ↔ `amountCents` |
+| `BudgetCategory` | `Category` | `kind` ↔ `categoryType`; `target` dollars ↔ `amountCents`; created with POST, edited with PUT |
 | `CategoryFrequency` | `Category.Frequency` | same names; goals send `null` |
 | `BudgetCategory.anchorDate`, `periodStart`, `periodEnd` | same names | `"yyyy-MM-dd"`; periods are read only |
 | `BudgetCategory.expenses` | transactions in the current period **and** the current calendar month | `GET /api/transactions/category/{id}?from=&to=` |
 | `PeriodSummary` | `CategoryPeriodResponse` | cents ↔ dollars |
-| `Expense` | `Transaction` | `label` ↔ `description`; `merchant` ↔ `merchantName` (the server finds or creates the store) |
+| `Expense` | `Transaction` | created with POST, edited or moved with PUT; `label` ↔ `description`; `merchant` ↔ `merchantName` (the server finds or creates the store) |
 | `IncomeSource` (paycheck) | `IncomeSource`, `autoGenerate: true` | frequency, anchor, second day |
 | `IncomeSource` (side hustle) | `IncomeSource`, `autoGenerate: false`, `IRREGULAR`, `0`, `null` anchor | |
 | `IncomeSource.receivedThisMonth`, `expectedThisMonth`, `nextPayDate` | `IncomeSourceResponse` | read only, for the device's date |
@@ -1121,7 +1134,18 @@ Known (stretch): the `flutter:stable` tag is not pinned, so builds can change on
 
 `docker-compose.override.yml` (gitignored) is for local only changes, such as publishing Postgres on `127.0.0.1` for Eclipse (section 4).
 
-### 12.3 Production setup
+### 12.3 Release pipeline (GitHub Actions)
+
+`.github/workflows/release.yml` runs when a tag matching `v*` is pushed:
+
+1. **`test` job:** Java 21 (Temurin), `mvn -B test`. Nothing is published if a test fails. (The Dart tests are **not** run in CI.)
+2. **`publish` job** (needs `test`): logs in to GHCR with the built in `GITHUB_TOKEN` and builds the `Dockerfile` with Buildx (GitHub Actions layer cache). Tags: the semver version (for `v1.0.0-beta.3.1`, the tag `1.0.0-beta.3.1`) **and** `latest`. Every release, including betas, moves `latest`.
+
+The image is `ghcr.io/jmspencer41/budget-app` (lowercase is required). It is a single-arch build (the runner's architecture, amd64). The maintainer steps (bump `<version>` in `pom.xml` and the `image:` line in `docker-compose.release.yml`, merge to `main`, tag, push the tag, create a GitHub Release with the compose file and `.env.example` attached) are in `README.md` under "Releasing a new version". Note that `docker-compose.release.yml` currently points at `:latest`, while the README tells maintainers to pin a version tag there.
+
+Releases so far: `v1.0.0-beta.1` (admin first run setup, JWT hardening), `v1.0.0-beta.2` (stores), `v1.0.0-beta.3` and `v1.0.0-beta.3.1` (edit categories and expenses, UI redesign, GHCR `latest` tag).
+
+### 12.4 Production setup
 
 ```
 Internet → Cloudflare (DNS, HTTPS, protection) → Nginx Proxy Manager (homelab) → budget-api:8080 → budget-db
@@ -1135,7 +1159,8 @@ at `budget.spencerplus.com`. Step by step instructions are in `README.md`. In sh
 - A rate limit on `POST /api/users/login` and `POST /api/users/setup` (Cloudflare rate limiting rule, or `limit_req` in NPM).
 - Do not forward port 8080 on the router; only the proxy should be public.
 
-Planned next: a GitHub Actions workflow that publishes the image on `v*` tags, and a release compose file that uses `image:` instead of `build:`.
+Other self-hosters can skip the build entirely with `docker-compose.release.yml` (see 12.3).
+
 
 ---
 
@@ -1150,16 +1175,16 @@ Planned next: a GitHub Actions workflow that publishes the image on `v*` tags, a
 - **Every service method checks access first** through `AccessService`, before saying whether a row exists. Expected problems are `ResponseStatusException` (400, 401, 403, 404, 409), never a plain `RuntimeException`.
 - **The signed in user comes from the token**, never from a request field.
 - **Emails are trimmed and lowercased** (`Locale.ROOT`) before saving or looking up.
-- **Never edit a Flyway migration that has already run on a real database.** Next is **V9**. From the first deployment on, V1 to V8 are frozen permanently.
+- **Never edit a Flyway migration that has already run on a real database.** Next is **V9**. V1 to V8 are frozen permanently (real servers run them).
 - **Schedules are anchored**: one stored date, every occurrence calculated from it.
 - **"Today" comes from the client** when it matters (`asOf`).
-- **Categories are not editable** by design.
+- **Categories and expenses are editable** (beta 3), but past period history is recomputed from the current category settings (14.2).
 - **Secrets and settings come from env vars** (`DB_USER`, `DB_PASSWORD`, `TZ`, `JWT_SECRET`). `.env` is gitignored; `.env.example` is committed and ends with a newline.
 - **No personal data in the repo.** Test data uses `@example.com` addresses.
 - **Minimal dependencies and tooling.** End users should only need `docker compose up`.
 - **Keep UI code simple.**
 - **Open source, privacy first, self hosted.**
-- **Working style:** backend code is written by hand and reviewed for bugs rather than rewritten. For Dart, whole file replacements are preferred over piecemeal edits. Big features go in phases on a feature branch, each tested before the next. Instructions say exactly which file and line to change. Run `mvn test` before committing, since the Docker build skips tests.
+- **Working style:** backend code is written by hand and reviewed for bugs rather than rewritten. For Dart, whole file replacements are preferred over piecemeal edits. Big features go in phases on a feature branch, each tested before the next. Instructions say exactly which file and line to change. Run `mvn test` before committing, since the Docker build skips tests (the release workflow does run them). Releases are tag driven (12.3).
 
 ---
 
@@ -1181,7 +1206,9 @@ Everything here is a stretch goal or a deliberate decision for after launch (see
 - Deleting a user: no endpoint, and no decision on shared budgets (15.2).
 - Validation is loose: no `@Email`, no upper limit on amounts, any year allowed in dates.
 - Income entries can be logged against scheduled paychecks and are never counted (7.7).
-- Editors can change or delete anyone's expenses and income (decision pending).
+- Editors can change or delete anyone's expenses and income (decision pending). Since beta 3 this includes rewriting amounts and moving expenses.
+- **Editing a category rewrites history.** `getHistory` and `getRemainingAmount` use the category's current `amountCents`, `frequency`, and `anchorDate` for every period. Change the limit, or move the anchor, and every past period's limit and the period each transaction lands in change with it. Switching a category between recurring and goal changes how all its existing transactions are counted. Fixing this properly needs stored limit and schedule versions (a V9 migration), or an "effective from" model.
+- No tests cover `updateCategory` or `updateTransaction`.
 - `ApiExceptionHandler` turns CHECK constraint failures into 409 instead of 400.
 - No way to change a member's role, transfer ownership, or leave a budget; no invite or accept step.
 - No update for members or income entries.
@@ -1193,7 +1220,7 @@ Everything here is a stretch goal or a deliberate decision for after launch (see
 
 ### 14.3 Frontend
 
-- Edit and delete buttons are hidden for viewers by `Ledger.canEdit` (matches the member's `userId` to the signed in account). The server still enforces it.
+- Edit and delete buttons are hidden for viewers by `Ledger.canEdit` (matches the member's `userId` to the signed in account). The server still enforces it. The README still says every delete button shows for every role, which is out of date for budget, category, and expense screens.
 - After editing an expense in a past period, `PeriodDetailScreen` reloads its list, but its summary numbers stay as they were until you go back.
 - A future dated expense does not show until its period arrives.
 - The income dialog edits the paycheck before the server answers.
@@ -1201,16 +1228,19 @@ Everything here is a stretch goal or a deliberate decision for after launch (see
 - Many sequential requests on every load.
 - Local only mode has no category periods.
 - `BudgetCategory.periodLabel` duplicates `periodRange`.
+- Dart tests are not run by the release workflow, only by hand.
 - `usesCleartextTraffic` allows plain HTTP to every address; the Kotlin package is still `com.example.frontend_app`.
 - If first run setup is finished from another device while the setup screen is open, the 409 leaves the screen showing until a reload.
 
 ### 14.4 Deployment and repo
 
-- No published image or release compose file yet (next step).
+- The release image is amd64 only, and every release (including betas) moves `latest`.
+- `docker-compose.release.yml` uses `:latest` while the README release steps say to pin a version.
+- `docs/.$sql_table_diagram.drawio.bkp` is a committed draw.io lock file, and the diagram may be missing `merchants`.
 - `flutter:stable` is not pinned; the runtime image runs as root.
 - `TZ` has no fallback in compose (`.env.example` sets it).
-- `start-server.sh` and `start.ps1` create `.env` from `.env.example` with an empty `JWT_SECRET`; they could generate the secrets instead.
-- `DEVELOPMENT.md` still describes the old open signup and needs the same update as this file.
+- The helper scripts and extra install guides were removed from the repo; `README.md` is the only setup guide.
+- Only `v1.0.0-beta.1` has a GitHub Release object; later versions exist as git tags and GHCR images only. The README therefore downloads the compose file from `main` rather than from a release asset.
 - Early commits in the public history contain personal email addresses that were later removed from the files; removing them from history would need a history rewrite.
 
 ---
@@ -1247,10 +1277,10 @@ Not part of launch. Open questions: budgets the user owns (delete, hand to anoth
 
 Release and repo (next):
 
-- GitHub Actions image publishing on `v*` tags, and a release compose file with `image:`.
+- Run the Dart tests in the release workflow; consider multi-arch (arm64) images.
 - Pin the Flutter image version; run the runtime image as a non-root user; `TZ` fallback in compose.
-- Update `DEVELOPMENT.md`; make `start-server.sh` and `start.ps1` generate secrets.
-- Choose the final app name and update the web title, manifest, and labels.
+- Delete the stray `.bkp` file and refresh the database diagram.
+- Choose the final app name ("Budget+" is used everywhere for now) and rename the `budget_buddy_ledger_v*` storage keys with a migration of saved data.
 
 Accounts and security:
 
@@ -1266,15 +1296,13 @@ Backend:
 - Map CHECK constraint failures to 400.
 - Use the `...OrNotFound` helpers in `deleteCategory`, `deleteIncomeSource`, and `updateIncomeSource`; drop the unreachable check in `createBudgetMember`.
 - Change a member's role, transfer ownership, leave a budget; invite and accept.
-- Update endpoints for transactions, members, and income entries.
+- Update endpoints for members and income entries. Decide how edited categories should affect history (14.2), and add tests for `updateCategory` and `updateTransaction`.
 - A scheduler that writes an income entry on each payday, if per paycheck edits (bonus, overtime) are needed.
 - Tests with Testcontainers for services, controllers, cascades, and access rules.
 
 Frontend:
 
-- Hide actions the user's role cannot do.
-- Confirm before deleting a category.
-- Delete expenses from `PeriodDetailScreen`.
+- Finish hiding actions the user's role cannot do (some screens already do, via `Ledger.canEdit`).
 - Decide what the Overview counts (view only budgets, future dated expenses).
 - Budget level history: a date stepper on the budget screen; needs an optional `asOf` on `GET /api/categories/budget/{id}`.
 - Fewer sequential requests on load.
@@ -1336,16 +1364,15 @@ curl -s -X POST http://localhost:8080/api/users/setup -H "Content-Type: applicat
 # 2. Log in as the admin (TOKEN command above), then add the test member
 curl -s -X POST http://localhost:8080/api/users -H "$AUTH" -H "Content-Type: application/json" \
   -d '{"firstName":"Test","lastName":"Member","email":"member@example.com","password":"password123"}'; echo
-# 3. Load 3 budgets, 11 categories, 31 transactions, 11 income sources, 7 entries
-docker exec -i budget-db psql -U budgetapp -d budgetapp < scripts/seed_test_data.sql
-# Safe to rerun: it deletes its own budgets (fixed IDs 11111111-0000-0000-0000-00000000000X) first.
+# 3. Create budgets, categories, and so on through the app or the curl walkthrough in section 8.
+# (The old scripts/seed_test_data.sql was removed from the repo.)
 
 # Look up an ID into a shell variable, then use it
 CAT=$(docker exec budget-db psql -U budgetapp -d budgetapp -tAc "SELECT id FROM categories WHERE name='Groceries'")
 curl -s -H "$AUTH" "http://localhost:8080/api/categories/$CAT/history?periods=6"; echo
 
 # Every table at once
-for t in users budgets budget_members categories transactions income_sources income_entries; do
+for t in users budgets budget_members categories merchants transactions income_sources income_entries; do
   echo "===== $t ====="; docker exec budget-db psql -U budgetapp -d budgetapp -c "SELECT * FROM $t;"
 done
 
@@ -1403,6 +1430,15 @@ done
 ---
 
 ## 17. Change log
+
+**December 15 to 21, 2026: beta 3 and 3.1 (edit categories and expenses, UI redesign, release pipeline); CONTEXT.md refreshed**
+
+- Backend: `PUT /api/categories/{id}` (`UpdateCategoryRequest`, `CategoryService.updateCategory`, shared `validateSchedule`) and `PUT /api/transactions/{id}` (`UpdateTransactionRequest`, `TransactionService.updateTransaction`, which can move an expense to another category on the same budget and find, create, or clear its store). No schema change. Categories are no longer fixed, which makes past-period history follow the category's current settings (14.2).
+- Client: edit category (`showCategoryDialog(existing:)`), edit, move, and delete an expense (`showEditExpenseDialog` and `editExpense`, reachable from the Overview's recent spending, the category screen, and the period detail screen), `Ledger.updateCategory` and `updateExpense` in both local and remote mode, matching `BudgetApi.updateCategory` and `updateExpense`. Delete category now asks for confirmation.
+- UI: a full dark "space" redesign of `theme.dart` and every screen (glass and group cards, progress rings, avatar stacks, summary cards), with the Inter font bundled in `assets/fonts`. The app is renamed Budget+ in the title, web manifest, and Android label.
+- Release: `.github/workflows/release.yml` (tests, then publish to GHCR on `v*` tags, with a `latest` tag), `docker-compose.release.yml`, and a maintainer release checklist in `README.md`. Tags `v1.0.0-beta.3` and `v1.0.0-beta.3.1`. `pom.xml` is at `1.0.0-beta.3.1`.
+- Repo: the helper scripts, install guides, `scripts/seed_test_data.sql`, and `docs/overview.md` are gone.
+- Docs: this file rewritten against the code (editable categories and expenses, release pipeline, removed files, new known issues). `DEVELOPMENT.md` rewritten (JWT and first run setup, Postgres not published, override file, test commands, releasing, current issues). `README.md` updated (version, editing, Budget+ name, compose download from `main`, Settings location, limitations, release steps).
 
 **November 30, 2026: stores ("where was it from"), v1.0.0-beta.2**
 
