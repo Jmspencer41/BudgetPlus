@@ -2,11 +2,11 @@
 
 This document explains how the whole project works: what each piece does, how the pieces talk to each other, how data moves from a button tap in the app to a row in Postgres, and what is still missing. It is written so a new contributor (or an AI assistant) can read it once and understand the codebase without opening every file.
 
-Last reviewed against the code: December 21, 2026 (Java packages, controllers, migrations, tests, the Docker and CI files, and the Flutter `lib/` folder). See [section 17](#17-change-log) for what changed.
+Last reviewed against the code: December 21, 2026 (Java packages, controllers, migrations, tests, the Docker and CI files, and the Flutter `lib/` folder), after adding temporary categories. See [section 17](#17-change-log) for what changed.
 
-**Status:** version `1.0.0-beta.3.1` (latest git tag `v1.0.0-beta.3.1`). The launch fix list is finished (section 15.1), the Docker image is published to GHCR on every `v*` tag, and categories and expenses can now be edited. What is left is the stretch goals in section 15.3 and a few open design decisions (section 14).
+**Status:** version `1.0.0-beta.4` in `pom.xml` and `pubspec.yaml` (the latest published tag is `v1.0.0-beta.3.1` until beta 4 is tagged). The launch fix list is finished (section 15.1), the Docker image is published to GHCR on every `v*` tag, categories and expenses can be edited, and categories can be **temporary** (a window of dates, once or every year). What is left is the stretch goals in section 15.3 and a few open design decisions (section 14).
 
-**Quick orientation for a new AI agent:** read sections 1, 3, 5.4, 5.6, and 13 first (what it is, the layers, the access rules, the conventions). Then look at section 14 (what is deliberately missing) before proposing changes. Rules that are easy to break: never edit Flyway migrations V1 to V8 (next is V9), never return entities from controllers, every service method calls `AccessService` first, money is whole cents, and the signed in user always comes from the token.
+**Quick orientation for a new AI agent:** read sections 1, 3, 5.4, 5.6, and 13 first (what it is, the layers, the access rules, the conventions). Then look at section 14 (what is deliberately missing) before proposing changes. Rules that are easy to break: never edit Flyway migrations V1 to V9 (next is V10), never return entities from controllers, every service method calls `AccessService` first, money is whole cents, and the signed in user always comes from the token.
 
 ---
 
@@ -45,6 +45,7 @@ Separate from budget roles, each server has one **admin account**: the first acc
 Inside a budget:
 
 - **Categories** are either a **recurring spending limit** (for example, $400 a month for groceries) or a **savings goal** (for example, $2,000 for a vacation). Recurring categories reset on their own schedule (daily through yearly), and every past period can be looked back at.
+- **Temporary categories** are one limit for a window of dates, for example a $600 Christmas fund from October 1 to December 31, or a $2,000 gaming PC budget that ends on the date you want it bought by. **Every temporary category has an end date** (the server refuses one without), so it always moves to Past and upcoming on its own. A temporary category either runs once or **comes back every year** on the same dates. It only shows in the main list while it is running; before it starts and after it ends it moves to **Past and upcoming**, where it can still be opened, edited, and logged against. Spending outside its dates does not count toward it (the app warns before logging it).
 - **Transactions** are purchases logged against a category by a specific user. They count against a limit or toward a goal.
 - **Income sources** are things like a paycheck or a side job. Each one belongs to one user and sends money to one budget. A scheduled paycheck has a frequency and an **anchor date** (one real payday), and every payday is calculated from it, so the app can show how much has actually come in this month so far, not a monthly average.
 - **Income entries** are individual payments logged by hand for irregular income (a side hustle).
@@ -83,6 +84,9 @@ budget-app/
     ├── test/java/com/spencerplus/budget/
     │   ├── budgetmembers/BudgetMemberServiceTest.java   Mockito tests for adding members
     │   ├── category/CategoryPeriodTest.java             Period date math
+    │   ├── category/TemporaryCategoryTest.java          Window math and validation rules for temporary categories
+    │   ├── category/TemporaryCategoryServiceTest.java   Remaining amount and history for temporary categories (Mockito)
+    │   ├── budget/BudgetServiceTotalsTest.java          Budget totals skip goals and inactive temporary categories
     │   ├── merchant/MerchantServiceTest.java            Store name keys, cleaning, find-or-create
     │   ├── incomesource/IncomeSourcePayDatesTest.java   Pay date math
     │   └── user/UserServiceTest.java                    Setup, admin-only account creation, login
@@ -100,14 +104,14 @@ budget-app/
     │   │   └── incomeentry/               Individual payments received
     │   └── resources/
     │       ├── application.yml            Port, database, JPA, Flyway, JWT secret
-    │       ├── db/migration/V1..V8        Flyway SQL files that build the schema
+    │       ├── db/migration/V1..V9        Flyway SQL files that build the schema
     │       └── static/                    (Only exists during the Docker build) the Flutter web app
     └── frontend_app/                      The Flutter client (see section 10)
         ├── pubspec.yaml
         ├── lib/                           ALL the app's Dart code lives here
         │   └── screens/                   account, setup, settings, overview, budgets, category history, income
         ├── assets/fonts/                  Bundled Inter font (Regular, Medium, SemiBold, Bold; OFL license)
-        ├── test/                          widget_test, pay_dates_test, account_session_test
+        ├── test/                          widget_test, pay_dates_test, account_session_test, temporary_category_test, temporary_screens_test
         ├── web/                           index.html, manifest, favicon, icons, logo source images
         ├── android/ ios/ linux/ macos/ windows/   Native shells per platform (mostly generated)
         └── analysis_options.yaml          Lint rules
@@ -267,7 +271,7 @@ The `z` on the volume is for SELinux on Fedora.
 | Security | `spring-boot-starter-security` (BCrypt, stateless JWT filter, CORS) |
 | Validation | `spring-boot-starter-validation` (`@NotNull`, `@NotBlank`, `@Positive`, `@Min`, `@Size`) |
 | JWT | `jjwt-api`, `jjwt-impl`, `jjwt-jackson` 0.12.6. Used by `JwtService`. |
-| Testing | `spring-boot-starter-test` (JUnit 5, Mockito), `spring-security-test`, Testcontainers 1.20.1 (in the pom, not used yet). Five test classes, none start Spring or need a database (5.8). |
+| Testing | `spring-boot-starter-test` (JUnit 5, Mockito), `spring-security-test`, Testcontainers 1.20.1 (in the pom, not used yet). Eight test classes, none start Spring or need a database (5.8). |
 | Packaging | `spring-boot-maven-plugin` builds one fat jar: `budget-app-0.0.1-SNAPSHOT.jar` |
 
 No Lombok. Getters and setters are written by hand.
@@ -409,10 +413,13 @@ Server wide: only the **admin** can create accounts (`POST /api/users`). The adm
 | `IncomeSourcePayDatesTest` | 8 | Pay date math, received, expected, next payday. Service built with `null` dependencies. |
 | `CategoryPeriodTest` | 3 | Jan 31 monthly anchor, weekly boundaries, a date before the anchor. |
 | `BudgetMemberServiceTest` | 6 | Every branch of `createBudgetMember`, with Mockito mocks. `nonOwnerIsForbidden` makes the `AccessService` mock throw and checks that nothing else is looked up or saved. |
+| `TemporaryCategoryTest` | 18 | Temporary window math (yearly, crossing new year, Feb 29 end, one time, first and last day, the server's open-ended math kept as a safety net) and every validation rule (400s). Service built with `null` dependencies. |
+| `TemporaryCategoryServiceTest` | 7 | Remaining amount (window only, and the open-ended safety net), yearly history (newest first, count honored), no history for one-time, current window of recurring categories and goals. Mockito. |
+| `BudgetServiceTotalsTest` | 2 | `getTotal` and `getRemainingBalance` skip goals and temporary categories that are not active. Mockito. |
 | `MerchantServiceTest` | 7 | Store key rules (`toKey`, `cleanName`) and `findOrCreate` behavior, including the duplicate-insert race. |
 | `UserServiceTest` | 10 | First account becomes admin; setup refused once accounts exist (409); non-admin cannot create accounts (403); admin creates a normal account with a trimmed, lowercased email; duplicate email and the save race (409); password stored hashed; unknown email and wrong password both 401 (and the dummy BCrypt check runs); right password signs in. |
 
-There are **no tests yet for `updateCategory` or `updateTransaction`**, the controllers, the security filter chain, or database behavior (cascades, CHECK constraints).
+There are **no tests yet for `updateTransaction`**, the controllers, the security filter chain, or database behavior (cascades, CHECK constraints).
 
 `AccessService` is a mock in the service tests, so it passes unless a test makes it throw (`doThrow(...).when(accessService).requireX(...)`).
 
@@ -433,7 +440,7 @@ There are **no tests yet for `updateCategory` or `updateTransaction`**, the cont
 
 ### 6.1 Migrations
 
-Located in `src/main/resources/db/migration/`. **Never edit a migration that has already run on a database you care about.** Add a new file instead. **The next one is `V9__...sql`.** File name format: `V<number>__<description>.sql` (two underscores).
+Located in `src/main/resources/db/migration/`. **Never edit a migration that has already run on a database you care about.** Add a new file instead. **The next one is `V10__...sql`.** File name format: `V<number>__<description>.sql` (two underscores).
 
 | File | What it does |
 | --- | --- |
@@ -445,12 +452,13 @@ Located in `src/main/resources/db/migration/`. **Never edit a migration that has
 | `V6__create_categories_table.sql` | `categories`, with `anchor_date` and its CHECK constraint, plus an index on `budget_id` |
 | `V7__create_transactions_table.sql` | `merchants` (stores, unique per budget and `name_key`), then `transactions` with an optional `merchant_id`, plus indexes on `(category_id, transaction_date)` and `merchant_id` |
 | `V8__cascade_deletes.sql` | Replaces five foreign keys with `ON DELETE CASCADE` versions |
+| `V9__temporary_categories.sql` | Adds `categories.end_date` and `categories.repeats_yearly`, and replaces the V6 CHECK constraint with `chk_categories_schedule` (adds the `TEMPORARY` type). Needs no data changes: every existing row stays valid. |
 
 Income tables (V4, V5) come before categories (V6) because of the Budget and Category redesign partway through the project.
 
 **Pre-release edits, made on purpose while every database was still disposable** (each time every database was wiped with `docker compose down -v`): V6 on November 3 (category `anchor_date`), V4 on November 4 (income anchor and CHECK constraints), V1 and V3 to V7 on November 28 (lowercase email index and foreign key indexes), V1 on November 29 (`is_admin`), and V7 on November 30 (`merchants` table and `transactions.merchant_id`, replacing the unused `merchant` text column; the beta server's database was wiped too, since only the developer was using it).
 
-**From v1.0.0-beta.2 on, V1 to V8 are frozen for good.** Every later schema change goes in a new file, starting with V9. Beta 3 (editable categories and expenses) needed no schema change.
+**From v1.0.0-beta.2 on, V1 to V8 are frozen for good**, and V9 joins them once beta 4 ships. Every later schema change goes in a new file, starting with V10. Beta 3 (editable categories and expenses) needed no schema change. V9 (beta 4) is the first migration that runs against real data, and it cannot be undone by going back to an older image, so back up first. It was checked by upgrading a beta 3.1 database (created with that release's jar) to beta 4 on a real Postgres.
 
 ### 6.2 Tables
 
@@ -493,11 +501,13 @@ All primary keys are `UUID`. All tables have `created_at TIMESTAMP NOT NULL DEFA
 | `id` | UUID | PK |
 | `budget_id` | UUID | NOT NULL, FK → `budgets.id` **ON DELETE CASCADE**. Indexed. |
 | `name` | VARCHAR(100) | NOT NULL |
-| `category_type` | VARCHAR(20) | `RECURRING` or `GOAL` |
-| `frequency` | VARCHAR(20) | nullable. `DAILY, WEEKLY, BIWEEKLY, MONTHLY, QUARTERLY, SEMIANNUALLY, YEARLY`. Required for recurring, null for goals (enforced by the service). |
-| `amount_cents` | BIGINT | NOT NULL. Limit per period (recurring) or target (goal). |
-| `anchor_date` | DATE | nullable. First day of the first period. Null for goals. |
-| | | `CHECK ((category_type = 'RECURRING' AND anchor_date IS NOT NULL) OR (category_type = 'GOAL' AND anchor_date IS NULL))` |
+| `category_type` | VARCHAR(20) | `RECURRING`, `GOAL`, or `TEMPORARY` |
+| `frequency` | VARCHAR(20) | nullable. `DAILY, WEEKLY, BIWEEKLY, MONTHLY, QUARTERLY, SEMIANNUALLY, YEARLY`. Required for recurring, null for goals and temporary categories (enforced by the service). |
+| `amount_cents` | BIGINT | NOT NULL. Limit per period (recurring), target (goal), or limit for the whole window (temporary). |
+| `anchor_date` | DATE | nullable. First day of the first period (recurring) or of the window (temporary). Null for goals. |
+| `end_date` | DATE | nullable in the database, but **required by the service for temporary categories**. Temporary only: last day of the window. Added in V9. |
+| `repeats_yearly` | BOOLEAN | NOT NULL, default false. Temporary only: the same window comes back every year. Added in V9. |
+| | | `chk_categories_schedule` (V9): recurring needs an anchor and no end or repeat; a goal has no anchor, end, or repeat; temporary needs an anchor and no frequency, its end (if present) is not before the anchor, and repeating needs an end date. |
 
 **`transactions`**
 
@@ -572,7 +582,8 @@ Foreign keys pointing at `users` have **no cascade**, and there is no endpoint t
 - **Money is `BIGINT` cents**, never floating point.
 - **Derived values are never stored.** Budget totals, category remaining, every period, and every month's income are calculated on request.
 - **One anchor date per category** defines all its periods. The client turns friendly choices ("1st of the month", "weeks start Friday") into that one date.
-- **Categories can be edited** (since beta 3): name, type, frequency, amount, and anchor. Transactions stay attached. **Consequence:** history is computed from the category's *current* amount and anchor, so editing a limit or schedule silently rewrites every past period's numbers (limit, and which period each transaction falls in). This is accepted for now; a fix would need stored limit versions (a V9 migration). See 14.2.
+- **Temporary categories** reuse `anchor_date` as the window start and add `end_date` and `repeats_yearly`. Whether one is active, upcoming, or ended is **worked out from today's date on every read and never stored**, so nothing needs a scheduler and nothing is ever archived or deleted automatically. A yearly window must be shorter than a year so one year's window cannot touch the next.
+- **Categories can be edited** (since beta 3): name, type, frequency, amount, and anchor. Transactions stay attached. **Consequence:** history is computed from the category's *current* amount and anchor, so editing a limit or schedule silently rewrites every past period's numbers (limit, and which period each transaction falls in). This is accepted for now; a fix would need stored limit versions (a V10 migration). See 14.2.
 - **One income source has exactly one destination budget.** A split paycheck is two sources.
 - **Scheduled income is calculated, not logged**; **irregular income is logged.**
 - **The anchor is a fixed payday, not a "next" payday**, so it never goes stale.
@@ -616,8 +627,8 @@ Foreign keys pointing at `users` have **no cascade**, and there is no endpoint t
   - `listForUser()`: every budget the signed in user is a member of.
   - `deleteBudget(id)`: `requireOwner` first (403 for missing and not yours alike), then delete (cascade).
   - `updateBudget(id, title)`: `requireOwner` first, then rename.
-  - `getTotal(id)`: `requireMember`; sum of **recurring** category limits (goals skipped).
-  - `getRemainingBalance(id)`: `requireMember`; sum of each **recurring** category's current period remainder.
+  - `getTotal(id)`: `requireMember`; sum of the limits of **recurring** categories and **active temporary** ones (goals and upcoming or ended temporary categories skipped).
+  - `getRemainingBalance(id)`: `requireMember`; sum of each of those categories' current remainder.
   - `getIncome(id, asOf)`: `requireMember`, then received and expected for every source.
 - **Controller** `BudgetController` at `/api/budgets`: `POST` with `CreateBudgetRequest(title)`, `GET`, `PUT /{id}` with `UpdateBudgetRequest(title)`, `DELETE /{id}`, `GET /{id}/total`, `GET /{id}/remaining`, `GET /{id}/income?asOf=`.
 - **Responses**: `BudgetResponse(id, title, ownerId, createdAt)`, `BudgetIncomeResponse(budgetId, asOf, receivedThisMonthCents, expectedThisMonthCents)`.
@@ -637,19 +648,21 @@ There is no way to change a member's role, transfer ownership, or leave a budget
 
 ### 7.4 `category`
 
-- **Entity** `Category`: `id, budgetId, name, categoryType, frequency, amountCents, createdAt, anchorDate`. Nested enums `CategoryType { RECURRING, GOAL }` and `Frequency { DAILY, WEEKLY, BIWEEKLY, MONTHLY, QUARTERLY, SEMIANNUALLY, YEARLY }`.
-- **Records**: `CreateCategoryRequest(budgetId, name, categoryType, frequency?, amountCents @Positive, anchorDate?)`, `CategoryResponse(... , anchorDate, periodStart, periodEnd)`, `CategoryPeriod(start, end)` (internal), `CategoryPeriodResponse(periodStart, periodEnd, limitCents, spentCents, remainingCents)`.
+- **Entity** `Category`: `id, budgetId, name, categoryType, frequency, amountCents, createdAt, anchorDate, endDate, repeatsYearly`. Nested enums `CategoryType { RECURRING, GOAL, TEMPORARY }` and `Frequency { DAILY, WEEKLY, BIWEEKLY, MONTHLY, QUARTERLY, SEMIANNUALLY, YEARLY }`.
+- **Records**: `CreateCategoryRequest(budgetId, name, categoryType, frequency?, amountCents @Positive, anchorDate?, endDate?, repeatsYearly)` (a missing `repeatsYearly` means false, so older clients keep working), `CategoryResponse(... , anchorDate, periodStart, periodEnd, endDate, repeatsYearly, status)`, `CategoryPeriod(start, end)` (internal; `end` is null for a temporary category with no end date), `CategoryWindow(period, status, index)` (internal: the period being shown, its status, and which yearly window it is), enum `CategoryStatus { ACTIVE, UPCOMING, ENDED }`, `CategoryPeriodResponse(periodStart, periodEnd, limitCents, spentCents, remainingCents)`.
 - **Service** `CategoryService`:
-  - `createCategory`: `requireEditor(budgetId)`, then the recurring/goal rules (400), then save.
-  - `updateCategory(id, name, type, frequency, amountCents, anchorDate)`: `requireCategoryEditor` (404/403), the same `validateSchedule` rules as create, then save. Everything but the budget can change, and transactions stay attached, so switching a recurring limit to a goal (or back) just changes how the same transactions are counted.
+  - `createCategory`: `requireEditor(budgetId)`, then the schedule rules (400), then save.
+  - `updateCategory(id, name, type, frequency, amountCents, anchorDate, endDate, repeatsYearly)`: `requireCategoryEditor` (404/403), the same `validateSchedule` rules as create, then save. Everything but the budget can change, and transactions stay attached, so switching a recurring limit to a goal (or back) just changes how the same transactions are counted.
   - `deleteCategory`: `requireCategoryEditor` (404/403), then delete (cascade).
   - `getCategory`: `requireCategoryMember` (404/403). Used by remaining and history.
-  - `getRemainingAmount`: goals subtract every transaction; recurring subtract the current period's.
-  - `getCurrentPeriod(category)`: period containing the **server's** today, or null for goals.
-  - `getHistory(id, periods)`: newest first, back to the anchor or `periods` rows. 400 for goals or `periods` outside 1 to 60.
+  - `validateSchedule` (package private, 400s): only temporary categories may have an end date or repeat; recurring needs a frequency and anchor; a goal has neither; **temporary** needs an anchor (its start) and no frequency, its end cannot be before its start, and repeating needs an end date and a window **shorter than a year**.
+  - `getRemainingAmount`: goals subtract every transaction; recurring subtract the current period's; temporary subtract the transactions inside the window being shown (everything from its start if a row somehow has no end date; the service refuses to save one).
+  - `getCurrentWindow(category)`: the period containing the **server's** today plus the status. Goals have no period and are always `ACTIVE`; recurring categories are always `ACTIVE`; temporary ones go through `getTemporaryWindow`.
+  - `getTemporaryWindow(start, end, repeatsYearly, today)`: public pure date math (tested), see 9.4.
+  - `getHistory(id, periods)`: newest first, back to the anchor or `periods` rows. Recurring categories list periods; **yearly temporary categories** list their windows (one row per year); 400 for goals and one-time temporary categories, or `periods` outside 1 to 60.
   - `getPeriodContaining(frequency, anchor, date)`: public pure date math (tested).
   - `getCategoriesForBudget`: `requireMember`.
-- **Controller** at `/api/categories`: `POST`, `PUT /{id}` with `UpdateCategoryRequest(name, categoryType, frequency?, amountCents, anchorDate?)` (everything but the budget; same schedule rules as create, checked by the shared `validateSchedule`; returns `CategoryResponse` with the current period), `GET /budget/{budgetId}`, `GET /{id}/remaining`, `GET /{id}/history?periods=` (default 6), `DELETE /{id}`.
+- **Controller** at `/api/categories`: `POST`, `PUT /{id}` with `UpdateCategoryRequest(name, categoryType, frequency?, amountCents, anchorDate?, endDate?, repeatsYearly)` (everything but the budget; same schedule rules as create, checked by the shared `validateSchedule`; returns `CategoryResponse` with the current period), `GET /budget/{budgetId}`, `GET /{id}/remaining`, `GET /{id}/history?periods=` (default 6), `DELETE /{id}`.
 
 ### 7.5 `transaction`
 
@@ -687,7 +700,7 @@ No check that `transactionDate` is not in the future.
   - `updateIncomeSource`: `requireIncomeEditor` (404/403), `validateSchedule`, save. Cannot change the person, budget, or `autoGenerate`.
   - `deleteIncomeSource`: `requireIncomeEditor`, delete (cascade).
   - `listForBudget`: `requireMember`.
-  - `toResponse(source, asOf)`, `getReceivedCents`, `getExpectedCents`, `getNextPayDate`, `getPayDates`, and helpers `addEveryNDays`, `addMonthly`, `addSemimonthly` (section 9.4).
+  - `toResponse(source, asOf)`, `getReceivedCents`, `getExpectedCents`, `getNextPayDate`, `getPayDates`, and helpers `addEveryNDays`, `addMonthly`, `addSemimonthly` (section 9.5).
   - `validateSchedule` (400s): `IRREGULAR` has no anchor and no second day; every other frequency needs an anchor; `SEMIMONTHLY` needs a second day 1 to 31 that differs from the anchor's day; no other frequency may have a second day.
 - **Controller** at `/api/incomesources`: `GET /budget/{budgetId}?asOf=` (defaults to the server's today), `POST`, `PUT /{id}`, `DELETE /{id}`. POST and PUT answer with the server's today.
 
@@ -723,11 +736,11 @@ Base URL: `http://localhost:8080` locally, or your public address. All bodies ar
 | POST | `/api/budgetmembers` | `budgetId, userId, role` (`EDITOR`/`VIEWER`) | owner | `BudgetMemberResponse`, 400, 404, 409 |
 | GET | `/api/budgetmembers/budget/{budgetId}` | | viewer | `[{id, budgetId, userId, name, role}]` |
 | DELETE | `/api/budgetmembers/{id}` | membership ID | owner | empty 200, 404, 409 (owner row) |
-| POST | `/api/categories` | `budgetId, name, categoryType, frequency?, amountCents, anchorDate?` | editor | `CategoryResponse`, 400 |
-| GET | `/api/categories/budget/{budgetId}` | | viewer | `CategoryResponse[]` with current period |
+| POST | `/api/categories` | `budgetId, name, categoryType, frequency?, amountCents, anchorDate?, endDate?, repeatsYearly?` | editor | `CategoryResponse`, 400 |
+| GET | `/api/categories/budget/{budgetId}` | | viewer | `CategoryResponse[]` with current period and status |
 | GET | `/api/categories/{id}/remaining` | | viewer | cents |
-| GET | `/api/categories/{id}/history?periods=` | 1 to 60, default 6 | viewer | `CategoryPeriodResponse[]` newest first |
-| PUT | `/api/categories/{id}` | `name, categoryType, frequency?, amountCents, anchorDate?` | editor | `CategoryResponse`, 400, 404 |
+| GET | `/api/categories/{id}/history?periods=` | 1 to 60, default 6 | viewer | `CategoryPeriodResponse[]` newest first (400 for goals and one-time temporary categories) |
+| PUT | `/api/categories/{id}` | `name, categoryType, frequency?, amountCents, anchorDate?, endDate?, repeatsYearly?` | editor | `CategoryResponse`, 400, 404 |
 | DELETE | `/api/categories/{id}` | | editor | empty 200, 404 |
 | POST | `/api/transactions` | `categoryId, merchantName?, description?, amountCents, transactionDate` | editor | `TransactionResponse` (with `merchantId`, `merchantName`) |
 | PUT | `/api/transactions/{id}` | `categoryId, merchantName?, description?, amountCents, transactionDate` | editor (of the old and, if moving, the new category) | `TransactionResponse`, 400 (other budget), 404 |
@@ -765,7 +778,29 @@ A recurring category from `GET /api/categories/budget/{budgetId}`:
 }
 ```
 
-A goal has `null` for `frequency`, `anchorDate`, `periodStart`, and `periodEnd`.
+A goal has `null` for `frequency`, `anchorDate`, `periodStart`, and `periodEnd`. Every category also carries `endDate`, `repeatsYearly`, and `status` (`ACTIVE` unless it is a temporary category that has not started or has ended).
+
+A temporary category that repeats every year (Christmas, October 1 to December 31, started in 2025, read on December 21, 2026):
+
+```json
+{
+  "id": "ac540030-...",
+  "budgetId": "64004aa3-...",
+  "name": "Christmas",
+  "categoryType": "TEMPORARY",
+  "frequency": null,
+  "amountCents": 60000,
+  "createdAt": "2026-12-21T22:00:19.864200748",
+  "anchorDate": "2025-10-01",
+  "periodStart": "2026-10-01",
+  "periodEnd": "2026-12-31",
+  "endDate": "2025-12-31",
+  "repeatsYearly": true,
+  "status": "ACTIVE"
+}
+```
+
+`anchorDate` and `endDate` are the saved dates of the **first** window; `periodStart` and `periodEnd` are the window being shown now. A temporary category always has an `endDate` and a `periodEnd`.
 
 One history row: `{ "periodStart": "2026-08-01", "periodEnd": "2026-08-31", "limitCents": 100000, "spentCents": 117120, "remainingCents": -17120 }`
 
@@ -886,11 +921,27 @@ budget remaining               = sum(current period remaining of RECURRING categ
 
 ### 9.3 Limitations
 
-- Budget level totals still add periods of different lengths (a weekly limit plus a monthly one). The client does not call these endpoints.
+- Budget level totals still add periods of different lengths (a weekly limit plus a monthly one, or a whole Christmas window). The client does not call these endpoints.
 - History runs one query per period (up to 60), and uses the category's current `amountCents` and anchor for every past period. Since categories became editable (beta 3) this means **editing a category rewrites its past periods** (14.2).
 - Category periods use the server's today; income uses the client's `asOf`. Near midnight for someone in another time zone, the two can disagree.
 
-### 9.4 Income paydays and month totals
+### 9.4 Temporary category windows
+
+A temporary category is one limit for a window of dates, and `CategoryService.getTemporaryWindow(start, end, repeatsYearly, today)` says which window it is showing and whether it is running. `start` is the saved `anchor_date` and `end` is `end_date` (null = no end yet). `today` is the **server's** date.
+
+| Kind | Before `start` | `start` to `end` (both days included) | After `end` |
+| --- | --- | --- | --- |
+| One time | `UPCOMING` (shows its window) | `ACTIVE` | `ENDED` (still shows its window) |
+| One time, no end date (cannot be saved; handled only as a safety net) | `UPCOMING` | `ACTIVE` | never ends |
+| Repeats yearly | `UPCOMING` (first window) | `ACTIVE` (this year's window) | `UPCOMING`, showing **next year's** window |
+
+For a yearly category, window `i` is `start.plusYears(i)` to `end.plusYears(i)`, always measured from the saved dates and never chained (so a Feb 29 end becomes Feb 28 in other years, like the recurring periods). The window being shown is the newest one that has started. A window can cross the new year (November 15 to February 15). `index` is `i`, and history walks it backward.
+
+What counts toward a temporary category is every transaction **dated inside the window being shown** (everything from `start` in the unreachable no-end case). An expense dated outside the window is still saved but belongs to no window, so the apps warn before it is logged. Remaining is `amountCents` minus that sum, and it can go negative like any other category.
+
+Budget totals (`getTotal`, `getRemainingBalance`) count a temporary category only while it is `ACTIVE`.
+
+### 9.5 Income paydays and month totals
 
 All in `IncomeSourceService`.
 
@@ -955,6 +1006,7 @@ Dart notes for Java developers: a leading underscore makes something **private t
 
 `apiBaseUrl` is a top level `final` (not `const`), because the page address is only known at runtime.
 
+- **Temporary categories need the server** (it works out whether one is running today). `Ledger.supportsTemporaryCategories` is true only in remote mode, and the category dialog hides the Temporary type otherwise.
 - **Local only mode**: everything is saved on the device with `shared_preferences`, including the account's password in plain text (it is only a device lock). No category periods (the server computes them), so categories show all time totals; income works through the Dart payday math. Kept for a future simple single user mobile app.
 - **Remote mode**: adds and deletes go to the API with the saved token, then everything is reloaded. A copy of the last data is cached on the device. The server's income numbers are not saved in that copy.
 
@@ -1013,15 +1065,15 @@ Private helpers:
 | `Account` | `id?, firstName, lastName, email, password, token?, isAdmin` | `displayName`. `toJson` leaves out an empty password. |
 | `Budget` | `id, name, members, categories` | `totalLimit`, `totalSpent` (recurring, current period), `spentDuring(month)` (recurring, calendar month) |
 | `Member` | `name, role, id?, userId?, email?` | |
-| `BudgetCategory` | `id, name, kind, frequency, anchorDate?, periodStart?, periodEnd?, target, expenses` | `hasPeriod`, `periodExpenses` (filters to the current period), `current`, `remaining`, `isOver`, `fraction`, `periodLabel` |
+| `BudgetCategory` | `id, name, kind, frequency, anchorDate?, periodStart?, periodEnd?, endDate?, repeatsYearly, status, target, expenses` | `hasPeriod`, `hasHistory`, `periodExpenses` (filters to the current period or window), `current`, `remaining`, `isOver`, `limitReached`, `fraction`, `periodLabel`, `scheduleLabel`, `statusNote`, `windowLabel`, `countsTowardLimits`, `windowContains(date)`, `suggestedExpenseDate(today)` |
 | `Expense` | `id, label, amount, date` | |
 | `PeriodSummary` | `start, end, limit, spent` | `remaining`, `isOver`, `fraction` |
 | `IncomeSource` | `id, budgetId, name, kind, frequency?, paycheckAmount, anchorDate?, secondPayDay?, payments`, server values `receivedThisMonth?, expectedThisMonth?, nextPayDate?` | `totalLogged`, `receivedDuring`, `expectedDuring`, `upcomingPayDate` |
 | `IncomePayment` | `id, amount, date` | |
 
-Enums: `BudgetRole`, `CategoryKind`, `CategoryFrequency` (7 values), `IncomeKind { paycheck, sideHustle }`, `PayFrequency { weekly, biweekly, semimonthly, monthly }`.
+Enums: `BudgetRole`, `CategoryKind { recurring, goal, temporary }`, `CategoryStatus { active, upcoming, ended }`, `CategoryFrequency` (7 values), `IncomeKind { paycheck, sideHustle }`, `PayFrequency { weekly, biweekly, semimonthly, monthly }`.
 
-`payDatesBetween(...)` is the Dart copy of `getPayDates`. It clamps month ends by hand and builds dates from year, month, and day (not `Duration`) so daylight saving cannot shift a day.
+`addYears(date, years)` is the Dart copy of the server's `plusYears` (Feb 29 becomes Feb 28). `payDatesBetween(...)` is the Dart copy of `getPayDates`. It clamps month ends by hand and builds dates from year, month, and day (not `Duration`) so daylight saving cannot shift a day.
 
 Money in the client is a `double` of dollars; the API layer converts to and from cents.
 
@@ -1035,19 +1087,22 @@ Money in the client is a `double` of dollars; the API layer converts to and from
 
 **`screens/settings_screen.dart`**: opened from the gear icon on Overview (admins only). One section for now, **Add an account** (first name, last name, email, starting password), with success and error messages. Built as a list of sections so more settings can be added below.
 
-**`screens/overview_screen.dart`**: "This month": a summary card (Left this month as the hero number, a ring for spent vs income received, and Income / Spent / Over limit underneath), Over the limit (only when something is), Recent spending (10 newest, tap to edit), Income rows. Includes every budget the user belongs to, view only ones too. The initials button in the header opens a menu with the account, Settings (admins only), and **Sign out**.
+**`screens/overview_screen.dart`**: "This month" (every limit counts as spending, recurring and running or past temporary ones alike; savings goals do not; "Over the limit" lists only categories that are running): a summary card (Left this month as the hero number, a ring for spent vs income received, and Income / Spent / Over limit underneath), Over the limit (only when something is), Recent spending (10 newest, tap to edit), Income rows. Includes every budget the user belongs to, view only ones too. The initials button in the header opens a menu with the account, Settings (admins only), and **Sign out**.
 
 **`screens/budgets_screen.dart`**:
 
 - `BudgetsScreen`: one `GlassCard` per budget with an icon, category and people counts, an `AvatarStack`, and spent of limit with a `FillBar`.
-- `BudgetDetailScreen`: summary card (spent against limits with a ring, then this month, income so far, expected), then Categories, People, and Income, each in one `GroupCard`. Delete budget, add buttons, and removing a person are hidden for viewers; deletes ask first.
-- `CategoryScreen`: summary card, this period's entries (tap one to edit, move, or delete it), plus **Past periods** (requests 4 from `/history`, drops the current one). Edit and Delete category are in the app bar.
+- `categoryListRow(category, onTap:)` (public): the row used for a category everywhere (name, schedule or dates, "Limit reached", spent of limit; dimmed when not running).
+- `BudgetDetailScreen`: summary card (spent against limits with a ring, then this month, income so far, expected), then Categories, People, and Income, each in one `GroupCard`. Categories lists only **running** categories, with a **Past and upcoming (n)** row when any temporary category is not running; creating a temporary category that starts later shows a message saying where it went. Delete budget, add buttons, and removing a person are hidden for viewers; deletes ask first.
+- `CategoryScreen`: summary card, this period's (or window's) entries (tap one to edit, move, or delete it; adding or moving an expense dated outside a temporary category's dates asks first, and the date defaults to the nearest day inside the dates when it is not running), plus **Past periods** (recurring and yearly temporary categories) (requests 4 from `/history`, drops the current one). Edit and Delete category are in the app bar.
+
+**`screens/inactive_categories_screen.dart`**: `InactiveCategoriesScreen`, opened from the **Past and upcoming** row: the budget's temporary categories that are `upcoming` (soonest first) or `ended` (most recent first). Rows open `CategoryScreen`.
 
 **`screens/category_history_screen.dart`**: `CategoryHistoryScreen` (12 periods at a time, up to 60; reloads when the ledger changes), `PeriodRow` (a `ListRow`, so lists wrap it in a `GroupCard`), and `PeriodDetailScreen` (tap an entry to edit or delete it).
 
 **`screens/income_screen.dart`**: `IncomeScreen` (glass cards), `IncomeRow` ("Budget · Every 2 weeks · next Nov 7" and "$0.00 so far · $4,000.00 this month"; tap a paycheck to edit, a side hustle to open it; Log button for side hustles only), `SideHustleScreen`.
 
-**`dialogs.dart`**: `showCreateBudgetDialog`, `showAddMemberDialog`, `showCategoryDialog` (frequency specific start options turned into one anchor date; date pickers allow today or earlier; pass `existing:` to edit, which keeps the saved anchor until the type, frequency, or start is changed), `showExpenseDialog` (dates 2000 to 2100), `showEditExpenseDialog` (adds a category picker for moving it and a Delete button; returns an `ExpenseResult` with the edited expense, the target category, or a delete flag) and `editExpense` (the whole edit flow, used by every expense list: loads store suggestions, shows the dialog, then calls `ledger.removeExpense` or `ledger.updateExpense`; the Delete button only shows when `ledger.canEdit(budget)`), `showConfirmDialog`, `showIncomeDialog` (payday picker up to a year ahead; second payday for twice a month; blocks the same day twice), `showLogIncomeDialog`.
+**`dialogs.dart`**: `showCreateBudgetDialog`, `showAddMemberDialog`, `showCategoryDialog` (frequency specific start options turned into one anchor date; date pickers allow today or earlier; pass `existing:` to edit, which keeps the saved anchor until the type, frequency, or start is changed; `allowTemporary:` offers the **Temporary** type, with a start date, a required end date (it defaults to 30 days after the start), and a "Repeats every year" switch, whose pickers allow future dates), `confirmExpenseDate` (the "Outside its dates" question before logging an expense a temporary category would not count; `editExpense` uses it too when the date or category changed), `showExpenseDialog` (dates 2000 to 2100; `initialDate:` pre-fills the date), `showEditExpenseDialog` (adds a category picker for moving it and a Delete button; returns an `ExpenseResult` with the edited expense, the target category, or a delete flag) and `editExpense` (the whole edit flow, used by every expense list: loads store suggestions, shows the dialog, then calls `ledger.removeExpense` or `ledger.updateExpense`; the Delete button only shows when `ledger.canEdit(budget)`), `showConfirmDialog`, `showIncomeDialog` (payday picker up to a year ahead; second payday for twice a month; blocks the same day twice), `showLogIncomeDialog`.
 
 **`format.dart`**: `money`, `dateShort`, `monthYear`, `sameMonth`, `parseMoney`, `periodRange`.
 
@@ -1082,7 +1137,7 @@ Flutter, the Android command line tools, and the emulator all work from the term
 | `Account` | `AuthResponse` / `User` | token and `admin` saved, password not (remote) |
 | `Budget.name` | `Budget.title` | |
 | `Member` | `BudgetMemberView` | role lowercase ↔ uppercase; `Member.id` = membership row ID |
-| `BudgetCategory` | `Category` | `kind` ↔ `categoryType`; `target` dollars ↔ `amountCents`; created with POST, edited with PUT |
+| `BudgetCategory` | `Category` | `kind` ↔ `categoryType` (`temporary` ↔ `TEMPORARY`); `target` dollars ↔ `amountCents`; `endDate`, `repeatsYearly`, and `status` (read only) map to the same names; created with POST, edited with PUT |
 | `CategoryFrequency` | `Category.Frequency` | same names; goals send `null` |
 | `BudgetCategory.anchorDate`, `periodStart`, `periodEnd` | same names | `"yyyy-MM-dd"`; periods are read only |
 | `BudgetCategory.expenses` | transactions in the current period **and** the current calendar month | `GET /api/transactions/category/{id}?from=&to=` |
@@ -1175,7 +1230,7 @@ Other self-hosters can skip the build entirely with `docker-compose.release.yml`
 - **Every service method checks access first** through `AccessService`, before saying whether a row exists. Expected problems are `ResponseStatusException` (400, 401, 403, 404, 409), never a plain `RuntimeException`.
 - **The signed in user comes from the token**, never from a request field.
 - **Emails are trimmed and lowercased** (`Locale.ROOT`) before saving or looking up.
-- **Never edit a Flyway migration that has already run on a real database.** Next is **V9**. V1 to V8 are frozen permanently (real servers run them).
+- **Never edit a Flyway migration that has already run on a real database.** Next is **V10**. V1 to V9 are frozen permanently once released (real servers run them).
 - **Schedules are anchored**: one stored date, every occurrence calculated from it.
 - **"Today" comes from the client** when it matters (`asOf`).
 - **Categories and expenses are editable** (beta 3), but past period history is recomputed from the current category settings (14.2).
@@ -1206,8 +1261,9 @@ Everything here is a stretch goal or a deliberate decision for after launch (see
 - Deleting a user: no endpoint, and no decision on shared budgets (15.2).
 - Validation is loose: no `@Email`, no upper limit on amounts, any year allowed in dates.
 - Income entries can be logged against scheduled paychecks and are never counted (7.7).
+- Temporary categories: a window cannot be a year or longer if it repeats; an end date is required and there is no "end now" button (to end one early, Edit it and set the end date to today or earlier); only the saved first window is stored, so editing the dates of a yearly category changes every year's window. The server decides "running" with its own date.
 - Editors can change or delete anyone's expenses and income (decision pending). Since beta 3 this includes rewriting amounts and moving expenses.
-- **Editing a category rewrites history.** `getHistory` and `getRemainingAmount` use the category's current `amountCents`, `frequency`, and `anchorDate` for every period. Change the limit, or move the anchor, and every past period's limit and the period each transaction lands in change with it. Switching a category between recurring and goal changes how all its existing transactions are counted. Fixing this properly needs stored limit and schedule versions (a V9 migration), or an "effective from" model.
+- **Editing a category rewrites history.** `getHistory` and `getRemainingAmount` use the category's current `amountCents`, `frequency`, and `anchorDate` for every period. Change the limit, or move the anchor, and every past period's limit and the period each transaction lands in change with it. Switching a category between recurring and goal changes how all its existing transactions are counted. Fixing this properly needs stored limit and schedule versions (a V10 migration), or an "effective from" model.
 - No tests cover `updateCategory` or `updateTransaction`.
 - `ApiExceptionHandler` turns CHECK constraint failures into 409 instead of 400.
 - No way to change a member's role, transfer ownership, or leave a budget; no invite or accept step.
@@ -1225,8 +1281,8 @@ Everything here is a stretch goal or a deliberate decision for after launch (see
 - A future dated expense does not show until its period arrives.
 - The income dialog edits the paycheck before the server answers.
 - The Overview counts view only budgets, and Spent counts future dated expenses in the month while Income stops at today (decision pending).
-- Many sequential requests on every load.
-- Local only mode has no category periods.
+- Many sequential requests on every load (one more per category, including temporary ones that are not running, because the Past and upcoming screen shows their spending).
+- Local only mode has no category periods and no temporary categories.
 - `BudgetCategory.periodLabel` duplicates `periodRange`.
 - Dart tests are not run by the release workflow, only by hand.
 - `usesCleartextTraffic` allows plain HTTP to every address; the Kotlin package is still `com.example.frontend_app`.
@@ -1271,7 +1327,7 @@ Finished November 28 to 29, 2026, in this order. Kept here as a record of what c
 
 ### 15.2 Later: deleting a user
 
-Not part of launch. Open questions: budgets the user owns (delete, hand to another member, or block until transferred) and their transactions and income on budgets other people still use (keep them under a "former member" placeholder, or delete them). Shared budgets are what make this hard. Needs a migration (V9 or later) whichever way it goes.
+Not part of launch. Open questions: budgets the user owns (delete, hand to another member, or block until transferred) and their transactions and income on budgets other people still use (keep them under a "former member" placeholder, or delete them). Shared budgets are what make this hard. Needs a migration (V10 or later) whichever way it goes.
 
 ### 15.3 Stretch goals
 
@@ -1430,6 +1486,14 @@ done
 ---
 
 ## 17. Change log
+
+**December 21, 2026: temporary categories, beta 4**
+
+- Database: V9 adds `categories.end_date` and `categories.repeats_yearly` and replaces the CHECK constraint with `chk_categories_schedule`. Tested by upgrading a beta 3.1 database (made with that release's jar) on a real Postgres: V9 applied to existing rows, Hibernate's schema check passed, and old categories kept their data and report `ACTIVE`.
+- Backend: new `TEMPORARY` category type with a start (`anchor_date`), a required end, and an optional yearly repeat. New `CategoryStatus` and `CategoryWindow`, `CategoryService.getCurrentWindow` (replaces `getCurrentPeriod`) and `getTemporaryWindow`; remaining amount and history understand windows; `validateSchedule` has the temporary rules; `CategoryResponse` adds `endDate`, `repeatsYearly`, and `status`; `BudgetService` totals skip temporary categories that are not active. Tests: `TemporaryCategoryTest` (18), `TemporaryCategoryServiceTest` (7), `BudgetServiceTotalsTest` (2). 61 Java tests in all.
+- Client: `CategoryKind.temporary`, `CategoryStatus`, and window rules in `models.dart`; the Temporary type in the category dialog (server only); running categories only in the budget's list with a **Past and upcoming** screen for the rest; "Limit reached" at exactly 100%; a warning before logging an expense outside a temporary category's dates, with the date pre-filled inside the dates; Overview and budget totals count every running limit, not savings goals. 38 Dart tests in all (new: `temporary_category_test.dart`, `temporary_screens_test.dart`).
+- Versions: `pom.xml` `1.0.0-beta.4`, `pubspec.yaml` `1.0.0-beta.4+4`.
+- Docs: this file, `README.md`, and `DEVELOPMENT.md`.
 
 **December 15 to 21, 2026: beta 3 and 3.1 (edit categories and expenses, UI redesign, release pipeline); CONTEXT.md refreshed**
 

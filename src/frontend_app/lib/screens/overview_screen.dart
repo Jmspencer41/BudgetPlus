@@ -25,9 +25,9 @@ class OverviewScreen extends StatelessWidget {
     final overLimit = <_CategoryLine>[];
     for (final budget in ledger.budgets) {
       for (final category in budget.categories) {
-        if (category.isOver) overLimit.add(_CategoryLine(budget, category));
+        if (category.isOver && category.isActive) overLimit.add(_CategoryLine(budget, category)); // an ended one is not "over" any more
         for (final expense in category.expenses) {
-          if (category.kind == CategoryKind.recurring && sameMonth(expense.date, now)) {
+          if (category.kind != CategoryKind.goal && sameMonth(expense.date, now)) { // every limit counts, savings goals do not
             spending.add(_SpendLine(budget, category, expense));
           }
         }

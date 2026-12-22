@@ -30,7 +30,7 @@ public class Category {
     @Column(name = "category_type", nullable = false)
     private CategoryType categoryType;
 
-    public enum CategoryType { RECURRING, GOAL }
+    public enum CategoryType { RECURRING, GOAL, TEMPORARY }
 	
     @Enumerated(EnumType.STRING)
     private Frequency frequency;
@@ -43,8 +43,17 @@ public class Category {
     @Column(name = "created_at", nullable = false)
     private LocalDateTime createdAt = LocalDateTime.now();
     
+    // Recurring: first day of the first period. Temporary: first day of the window. Null for goals.
     @Column(name = "anchor_date")
     private LocalDate anchorDate;
+    
+    // Temporary only: last day of the window. Null means no end yet.
+    @Column(name = "end_date")
+    private LocalDate endDate;
+    
+    // Temporary only: the same window comes back every year.
+    @Column(name = "repeats_yearly", nullable = false)
+    private boolean repeatsYearly;
     
     public UUID getId() { return id; }
     public void setId(UUID id) { this.id = id; }
@@ -69,5 +78,11 @@ public class Category {
     
     public LocalDate getAnchorDate() { return anchorDate; }
     public void setAnchorDate(LocalDate anchorDate) { this.anchorDate = anchorDate; }
+    
+    public LocalDate getEndDate() { return endDate; }
+    public void setEndDate(LocalDate endDate) { this.endDate = endDate; }
+    
+    public boolean isRepeatsYearly() { return repeatsYearly; }
+    public void setRepeatsYearly(boolean repeatsYearly) { this.repeatsYearly = repeatsYearly; }
     
 }

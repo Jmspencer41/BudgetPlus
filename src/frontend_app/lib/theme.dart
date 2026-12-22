@@ -708,7 +708,14 @@ IconData categoryIcon(String name, CategoryKind kind) {
   for (final entry in _categoryIconRules) {
     if (entry.pattern.hasMatch(lower)) return entry.icon;
   }
-  return kind == CategoryKind.goal ? Icons.savings_outlined : Icons.category_outlined;
+  switch (kind) {
+    case CategoryKind.goal:
+      return Icons.savings_outlined;
+    case CategoryKind.temporary:
+      return Icons.event_outlined;
+    case CategoryKind.recurring:
+      return Icons.category_outlined;
+  }
 }
 
 class _IconRule {
@@ -749,10 +756,16 @@ final _categoryIconRules = [
   _IconRule(r'shop|amazon', Icons.shopping_bag_outlined),
 ];
 
-/// The colored icon for a category row: a goal in violet, a limit in its status color.
+/// The colored icon for a category row: a goal in violet, a limit in its status color, and a category
+/// that is not running (upcoming or ended) dimmed.
 Widget categoryBadge(BudgetCategory category, {double size = 40}) {
   final isGoal = category.kind == CategoryKind.goal;
-  final color = isGoal ? AppColors.violet : spendColor(category.current, category.target);
+  final Color color;
+  if (!category.isActive) {
+    color = AppColors.inkFade;
+  } else {
+    color = isGoal ? AppColors.violet : spendColor(category.current, category.target);
+  }
   return IconBadge(icon: categoryIcon(category.name, category.kind), color: color, size: size);
 }
 

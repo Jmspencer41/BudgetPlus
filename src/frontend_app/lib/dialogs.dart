@@ -255,17 +255,19 @@ class _AddMemberDialogState extends State<_AddMemberDialog> {
 }
 
 /// Add a category, or edit [existing] when one is given.
-Future<BudgetCategory?> showCategoryDialog(BuildContext context, {BudgetCategory? existing}) {
+/// Add a category, or edit [existing]. [allowTemporary] offers the Temporary type, which needs the server.
+Future<BudgetCategory?> showCategoryDialog(BuildContext context, {BudgetCategory? existing, bool allowTemporary = false}) {
   return showDialog<BudgetCategory>(
     context: context,
-    builder: (_) => _CategoryDialog(existing: existing),
+    builder: (_) => _CategoryDialog(existing: existing, allowTemporary: allowTemporary),
   );
 }
 
 class _CategoryDialog extends StatefulWidget {
   final BudgetCategory? existing;
+  final bool allowTemporary;
 
-  const _CategoryDialog({this.existing});
+  const _CategoryDialog({this.existing, this.allowTemporary = false});
 
   @override
   State<_CategoryDialog> createState() => _CategoryDialogState();
@@ -295,6 +297,11 @@ class _CategoryDialogState extends State<_CategoryDialog> {
   int _dayOfMonth = DateTime.now().day;
   DateTime _specificDate = _today();
 
+  // Temporary categories: the window of dates, and whether it comes back every year.
+  DateTime _windowStart = _today();
+  DateTime _windowEnd = _today().add(const Duration(days: 30)); // a temporary category always has an end date
+  bool _repeats = false;
+
   /// Editing only. Stays false until the type, how often, or the start changes.
   /// Until then the saved anchor date is kept, so the periods and history stay exactly as they were.
   bool _scheduleChanged = false;
@@ -311,7 +318,14 @@ class _CategoryDialogState extends State<_CategoryDialog> {
     _kind = existing?.kind ?? CategoryKind.recurring;
     _frequency = existing?.frequency ?? CategoryFrequency.monthly;
     final anchor = existing?.anchorDate;
-    if (anchor != null) _loadStartFrom(anchor);
+    if (existing != null && existing.isTemporary) {
+      if (anchor != null) _windowStart = DateTime(anchor.year, anchor.month, anchor.day);
+      final end = existing.endDate;
+      _windowEnd = end == null ? _windowStart.add(const Duration(days: 30)) : DateTime(end.year, end.month, end.day);
+      _repeats = existing.repeatsYearly;
+    } else if (anchor != null) {
+      _loadStartFrom(anchor);
+    }
   }
 
   /// Fills the start options from a saved anchor date, so the dialog opens showing the current schedule.
@@ -355,6 +369,7 @@ class _CategoryDialogState extends State<_CategoryDialog> {
 
   DateTime? _anchorDate() {
     if (_kind == CategoryKind.goal) return null;
+    if (_kind == CategoryKind.temporary) return _windowStart;
     final saved = widget.existing?.anchorDate;
     if (saved != null && !_scheduleChanged) return saved;
     final today = _today();
@@ -451,7 +466,7 @@ class _CategoryDialogState extends State<_CategoryDialog> {
   }
 
   List<Widget> _startOptions() {
-    if (_kind == CategoryKind.goal) return [];
+    if (_kind != CategoryKind.recurring) return [];
     switch (_frequency) {
       case CategoryFrequency.daily:
         return [];
@@ -510,11 +525,72 @@ class _CategoryDialogState extends State<_CategoryDialog> {
     }
   }
 
+  Future<void> _pickWindowStart() async {
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: _windowStart,
+      firstDate: DateTime(2000),
+      lastDate: DateTime(2100), // a temporary category can start in the future
+    );
+    if (picked == null) return;
+    setState(() {
+      _windowStart = picked;
+      if (_windowEnd.isBefore(picked)) _windowEnd = picked; // the end cannot come before the start
+    });
+  }
+
+  Future<void> _pickWindowEnd() async {
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: _windowEnd,
+      firstDate: _windowStart,
+      lastDate: DateTime(2100),
+    );
+    if (picked != null) setState(() => _windowEnd = picked);
+  }
+
+  /// Start date, optional end date, and the repeat switch for the Temporary type.
+  List<Widget> _windowOptions() {
+    if (_kind != CategoryKind.temporary) return [];
+    final String note;
+    if (_repeats) {
+      note = 'Comes back on these dates every year.';
+    } else {
+      note = 'Runs once, then moves to Past and upcoming.';
+    }
+    return [
+      const SizedBox(height: 12),
+      DateField(label: 'Starts', date: _windowStart, onTap: _pickWindowStart),
+      DateField(label: 'Ends', date: _windowEnd, onTap: _pickWindowEnd),
+      SwitchListTile(
+        key: const Key('category-repeats'),
+        contentPadding: EdgeInsets.zero,
+        title: const Text('Repeats every year'),
+        value: _repeats,
+        onChanged: (on) => setState(() => _repeats = on),
+      ),
+      HelperText(note),
+    ];
+  }
+
+  /// Editing a temporary category: the dates or the repeat differ from what was saved.
+  bool get _windowChanged {
+    final existing = widget.existing;
+    if (existing == null || !existing.isTemporary) return false;
+    bool sameDay(DateTime? a, DateTime? b) {
+      if (a == null || b == null) return false;
+      return a.year == b.year && a.month == b.month && a.day == b.day;
+    }
+    return !sameDay(existing.anchorDate, _windowStart) ||
+        !sameDay(existing.endDate, _windowEnd) ||
+        existing.repeatsYearly != _repeats;
+  }
+
   /// The line under the schedule options. When editing, also says what the change does to past entries.
   List<Widget> _scheduleNotes(DateTime? anchor) {
     final existing = widget.existing;
     final notes = <Widget>[];
-    if (anchor != null) {
+    if (anchor != null && _kind == CategoryKind.recurring) {
       final keeping = existing != null && !_scheduleChanged && existing.anchorDate != null;
       notes.add(
         HelperText(
@@ -526,16 +602,19 @@ class _CategoryDialogState extends State<_CategoryDialog> {
     }
     if (existing != null && existing.expenses.isNotEmpty) {
       if (existing.kind != _kind) {
-        notes.add(
-          HelperText(
-            _kind == CategoryKind.goal
-                ? 'Everything already logged here will count toward the goal.'
-                : 'Only entries in the current period will count against the limit.',
-            color: AppColors.gold,
-          ),
-        );
+        final String message;
+        if (_kind == CategoryKind.goal) {
+          message = 'Everything already logged here will count toward the goal.';
+        } else if (_kind == CategoryKind.temporary) {
+          message = 'Only expenses dated inside its dates will count against the limit.';
+        } else {
+          message = 'Only entries in the current period will count against the limit.';
+        }
+        notes.add(HelperText(message, color: AppColors.gold));
       } else if (_kind == CategoryKind.recurring && _scheduleChanged) {
         notes.add(const HelperText('Past expenses will be grouped into the new periods.', color: AppColors.gold));
+      } else if (_kind == CategoryKind.temporary && _windowChanged) {
+        notes.add(const HelperText('Expenses outside the new dates will stop counting.', color: AppColors.gold));
       }
     }
     if (notes.isEmpty) return [];
@@ -568,6 +647,7 @@ class _CategoryDialogState extends State<_CategoryDialog> {
               initialValue: _kind,
               decoration: const InputDecoration(labelText: 'Type'),
               items: CategoryKind.values
+                  .where((kind) => kind != CategoryKind.temporary || widget.allowTemporary || _kind == CategoryKind.temporary)
                   .map((kind) => DropdownMenuItem(value: kind, child: Text(kind.label)))
                   .toList(),
               onChanged: (kind) {
@@ -592,6 +672,7 @@ class _CategoryDialogState extends State<_CategoryDialog> {
               ),
             ],
             ..._startOptions(),
+            ..._windowOptions(),
             ..._scheduleNotes(anchor),
             const SizedBox(height: 12),
             TextField(
@@ -602,9 +683,11 @@ class _CategoryDialogState extends State<_CategoryDialog> {
             ),
             const SizedBox(height: 8),
             HelperText(
-              recurring
-                  ? 'Expenses in this category count against the limit.'
-                  : 'Amounts you add count toward the savings goal.',
+              _kind == CategoryKind.goal
+                  ? 'Amounts you add count toward the savings goal.'
+                  : (_kind == CategoryKind.temporary
+                      ? 'Expenses dated inside the dates count against the limit.'
+                      : 'Expenses in this category count against the limit.'),
             ),
             if (_error != null) ...[
               const SizedBox(height: 8),
@@ -623,6 +706,16 @@ class _CategoryDialogState extends State<_CategoryDialog> {
               setState(() => _error = 'Enter a name and an amount greater than zero.');
               return;
             }
+            final temporary = _kind == CategoryKind.temporary;
+            final end = temporary ? _windowEnd : null;
+            if (end != null && end.isBefore(_windowStart)) {
+              setState(() => _error = 'The end date cannot be before the start date.');
+              return;
+            }
+            if (temporary && _repeats && end != null && !end.isBefore(addYears(_windowStart, 1))) {
+              setState(() => _error = 'A category that repeats every year must be shorter than a year.');
+              return;
+            }
             final existing = widget.existing;
             Navigator.of(context).pop(
               BudgetCategory(
@@ -631,6 +724,8 @@ class _CategoryDialogState extends State<_CategoryDialog> {
                 kind: _kind,
                 frequency: _frequency,
                 anchorDate: anchor,
+                endDate: end,
+                repeatsYearly: temporary && _repeats,
                 target: amount,
                 expenses: existing?.expenses,
               ),
@@ -654,10 +749,15 @@ class ExpenseResult {
 }
 
 /// Add an expense. [merchants] are the store names already used on the budget, shown as tap-to-fill suggestions.
-Future<Expense?> showExpenseDialog(BuildContext context, {List<String> merchants = const []}) async {
+/// [initialDate] pre-fills the date (today when left out).
+Future<Expense?> showExpenseDialog(
+  BuildContext context, {
+  List<String> merchants = const [],
+  DateTime? initialDate,
+}) async {
   final result = await showDialog<ExpenseResult>(
     context: context,
-    builder: (_) => _ExpenseDialog(merchants: merchants),
+    builder: (_) => _ExpenseDialog(merchants: merchants, initialDate: initialDate),
   );
   return result?.expense;
 }
@@ -687,12 +787,14 @@ Future<ExpenseResult?> showEditExpenseDialog(
 class _ExpenseDialog extends StatefulWidget {
   final List<String> merchants;
   final Expense? existing;
+  final DateTime? initialDate;
   final String? categoryId;
   final List<BudgetCategory> categories;
   final bool canDelete;
 
   const _ExpenseDialog({
     required this.merchants,
+    this.initialDate,
     this.existing,
     this.categoryId,
     this.categories = const [],
@@ -723,7 +825,7 @@ class _ExpenseDialogState extends State<_ExpenseDialog> {
     _merchantController = TextEditingController(text: existing?.merchant ?? '');
     _labelController = TextEditingController(text: existing?.label ?? '');
     _amountController = TextEditingController(text: existing == null ? '' : _plainAmount(existing.amount));
-    _date = existing?.date ?? DateTime.now();
+    _date = existing?.date ?? widget.initialDate ?? DateTime.now();
     _categoryId = widget.categoryId;
   }
 
@@ -783,12 +885,20 @@ class _ExpenseDialogState extends State<_ExpenseDialog> {
           for (final category in widget.categories)
             DropdownMenuItem(
               value: category.id,
-              child: Text(category.kind == CategoryKind.goal ? '${category.name} (goal)' : category.name),
+              child: Text(_categoryLabel(category)),
             ),
         ],
         onChanged: (id) => setState(() => _categoryId = id ?? _categoryId),
       ),
     ];
+  }
+
+  /// The name in the move-to picker, with a note when it is not an ordinary running limit.
+  String _categoryLabel(BudgetCategory category) {
+    if (category.kind == CategoryKind.goal) return '${category.name} (goal)';
+    if (category.status == CategoryStatus.upcoming) return '${category.name} (upcoming)';
+    if (category.status == CategoryStatus.ended) return '${category.name} (ended)';
+    return category.name;
   }
 
   Future<void> _confirmDelete() async {
@@ -907,6 +1017,7 @@ Future<bool> showConfirmDialog(
   required String title,
   required String message,
   String confirmLabel = 'Delete',
+  bool destructive = true, // false for a plain "are you sure", so the button is not red
 }) async {
   final confirmed = await showDialog<bool>(
     context: context,
@@ -916,7 +1027,7 @@ Future<bool> showConfirmDialog(
       actions: [
         TextButton(onPressed: () => Navigator.of(context).pop(false), child: const Text('Cancel')),
         FilledButton(
-          style: FilledButton.styleFrom(backgroundColor: AppColors.rust, foregroundColor: Colors.white),
+          style: destructive ? FilledButton.styleFrom(backgroundColor: AppColors.rust, foregroundColor: Colors.white) : null,
           onPressed: () => Navigator.of(context).pop(true),
           child: Text(confirmLabel),
         ),
@@ -1262,6 +1373,25 @@ class _LogIncomeDialogState extends State<_LogIncomeDialog> {
 
 /// Opens the edit dialog for [expense] (in [categoryId] on [budget]) and saves or deletes it.
 /// Shared by every screen that lists expenses.
+/// Asks before logging an expense whose date is outside a temporary category's dates, since it would not count
+/// toward the limit. True means go ahead (the date is fine, or the person chose to add it anyway).
+Future<bool> confirmExpenseDate(
+  BuildContext context,
+  BudgetCategory category,
+  DateTime date, {
+  String confirmLabel = 'Add anyway',
+}) async {
+  if (category.windowContains(date)) return true;
+  return showConfirmDialog(
+    context,
+    title: 'Outside its dates',
+    message: '${_longDate(date)} is outside ${category.name}\'s dates (${category.windowLabel}), '
+        'so it will not count toward its limit. Log it anyway?',
+    confirmLabel: confirmLabel,
+    destructive: false,
+  );
+}
+
 Future<void> editExpense(
   BuildContext context, {
   required Ledger ledger,
@@ -1284,5 +1414,16 @@ Future<void> editExpense(
     ledger.removeExpense(budget.id, categoryId, expense.id);
     return;
   }
-  ledger.updateExpense(budget.id, categoryId, result.categoryId ?? categoryId, result.expense);
+  final targetId = result.categoryId ?? categoryId;
+  final sameDay = result.expense.date.year == expense.date.year &&
+      result.expense.date.month == expense.date.month &&
+      result.expense.date.day == expense.date.day;
+  if (targetId != categoryId || !sameDay) { // only ask when the date or category changed, not on every small edit
+    for (final category in budget.categories) {
+      if (category.id != targetId) continue;
+      final ok = await confirmExpenseDate(context, category, result.expense.date, confirmLabel: 'Save anyway');
+      if (!ok || !context.mounted) return;
+    }
+  }
+  ledger.updateExpense(budget.id, categoryId, targetId, result.expense);
 }

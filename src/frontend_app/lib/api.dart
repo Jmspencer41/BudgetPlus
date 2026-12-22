@@ -138,11 +138,21 @@ class BudgetApi {
     required CategoryKind kind,
     required CategoryFrequency frequency,
     DateTime? anchorDate,
+    DateTime? endDate,
+    bool repeatsYearly = false,
     required double target,
   }) async {
     await _object('POST', '/api/categories', {
       'budgetId': budgetId,
-      ..._categoryFields(name: name, kind: kind, frequency: frequency, anchorDate: anchorDate, target: target),
+      ..._categoryFields(
+        name: name,
+        kind: kind,
+        frequency: frequency,
+        anchorDate: anchorDate,
+        endDate: endDate,
+        repeatsYearly: repeatsYearly,
+        target: target,
+      ),
     });
   }
 
@@ -153,30 +163,55 @@ class BudgetApi {
     required CategoryKind kind,
     required CategoryFrequency frequency,
     DateTime? anchorDate,
+    DateTime? endDate,
+    bool repeatsYearly = false,
     required double target,
   }) async {
     await _object(
       'PUT',
       '/api/categories/$categoryId',
-      _categoryFields(name: name, kind: kind, frequency: frequency, anchorDate: anchorDate, target: target),
+      _categoryFields(
+        name: name,
+        kind: kind,
+        frequency: frequency,
+        anchorDate: anchorDate,
+        endDate: endDate,
+        repeatsYearly: repeatsYearly,
+        target: target,
+      ),
     );
   }
 
-  /// The fields that POST and PUT share. Goals send no frequency or anchor date.
+  /// The fields that POST and PUT share. Goals send no frequency or anchor date. A temporary category
+  /// sends its start as the anchor date, no frequency, and an optional end date and yearly repeat.
   Map<String, dynamic> _categoryFields({
     required String name,
     required CategoryKind kind,
     required CategoryFrequency frequency,
     DateTime? anchorDate,
+    DateTime? endDate,
+    bool repeatsYearly = false,
     required double target,
   }) {
     final isGoal = kind == CategoryKind.goal;
+    final isTemporary = kind == CategoryKind.temporary;
+    final String type;
+    switch (kind) {
+      case CategoryKind.goal:
+        type = 'GOAL';
+      case CategoryKind.temporary:
+        type = 'TEMPORARY';
+      case CategoryKind.recurring:
+        type = 'RECURRING';
+    }
     return {
       'name': name,
-      'categoryType': isGoal ? 'GOAL' : 'RECURRING',
-      'frequency': isGoal ? null : frequency.name.toUpperCase(),
+      'categoryType': type,
+      'frequency': isGoal || isTemporary ? null : frequency.name.toUpperCase(),
       'amountCents': _cents(target),
       'anchorDate': isGoal || anchorDate == null ? null : _date(anchorDate),
+      'endDate': isTemporary && endDate != null ? _date(endDate) : null,
+      'repeatsYearly': isTemporary && endDate != null && repeatsYearly,
     };
   }
 
@@ -418,21 +453,24 @@ class BudgetApi {
       final periodStart = DateTime.tryParse(row['periodStart'] as String? ?? '');
       final periodEnd = DateTime.tryParse(row['periodEnd'] as String? ?? '');
       DateTime? from; // stays null for goals, which load every transaction
-      DateTime? to;
-      if (periodStart != null && periodEnd != null) {
+      DateTime? to; // stays null for a temporary category with no end date, which loads everything after its start
+      if (periodStart != null) {
         from = periodStart.isBefore(monthStart) ? periodStart : monthStart;
-        to = periodEnd.isAfter(monthEnd) ? periodEnd : monthEnd;
+        if (periodEnd != null) to = periodEnd.isAfter(monthEnd) ? periodEnd : monthEnd;
       }
       final expenses = await loadExpenses(id, from: from, to: to);
       categories.add(
         BudgetCategory(
           id: id,
           name: row['name'] as String? ?? '',
-          kind: row['categoryType'] == 'GOAL' ? CategoryKind.goal : CategoryKind.recurring,
+          kind: _categoryKind(row['categoryType'] as String?),
           frequency: _categoryFrequency(row['frequency'] as String?),
           anchorDate: DateTime.tryParse(row['anchorDate'] as String? ?? ''),
           periodStart: periodStart,
           periodEnd: periodEnd,
+          endDate: DateTime.tryParse(row['endDate'] as String? ?? ''),
+          repeatsYearly: row['repeatsYearly'] == true,
+          status: _categoryStatus(row['status'] as String?),
           target: _dollars(row['amountCents']),
           expenses: expenses,
         ),
@@ -543,6 +581,28 @@ PayFrequency _payFrequency(String? raw) {
 CategoryFrequency _categoryFrequency(String? raw) {
   if (raw == null) return CategoryFrequency.monthly;
   return CategoryFrequency.values.asNameMap()[raw.toLowerCase()] ?? CategoryFrequency.monthly;
+}
+
+CategoryKind _categoryKind(String? raw) {
+  switch (raw) {
+    case 'GOAL':
+      return CategoryKind.goal;
+    case 'TEMPORARY':
+      return CategoryKind.temporary;
+    default:
+      return CategoryKind.recurring;
+  }
+}
+
+CategoryStatus _categoryStatus(String? raw) {
+  switch (raw) {
+    case 'UPCOMING':
+      return CategoryStatus.upcoming;
+    case 'ENDED':
+      return CategoryStatus.ended;
+    default:
+      return CategoryStatus.active;
+  }
 }
 
 BudgetRole _role(String? raw) {

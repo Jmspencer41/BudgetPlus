@@ -15,5 +15,7 @@ public record UpdateCategoryRequest(
     @NotNull CategoryType categoryType,
     Frequency frequency,
     @Positive long amountCents,
-    LocalDate anchorDate
+    LocalDate anchorDate,
+    LocalDate endDate,
+    boolean repeatsYearly
 ) {}
